@@ -1,6 +1,21 @@
 import { TargetRole, InterviewRubric } from '../types';
 import { API_BASE_URL, universalFetch } from '../config/api';
 
+export type InterviewMode = 'full' | 'hrd' | 'user';
+export type InterviewerStyle = 'professional' | 'strict';
+export type HrdRecommendationStatus =
+  | 'Direkomendasikan ke Tahap MCU / User'
+  | 'Dipertimbangkan (Cadangan)'
+  | 'Belum Memenuhi Kualifikasi';
+
+export interface AnswerHighlight {
+  topic: string;
+  candidateQuote: string;
+  critique: string;
+  betterAnswer: string;
+  rating: 'strong' | 'needs_improvement';
+}
+
 export interface CandidateInterviewProfile {
   name?: string;
   school?: string;
@@ -8,20 +23,51 @@ export interface CandidateInterviewProfile {
   targetCompany?: string;
 }
 
-export function getPersonalizedGreeting(persona: RecruiterPersonaInfo, candidateName?: string): string {
+export function getPersonalizedGreeting(
+  persona: RecruiterPersonaInfo,
+  candidateName?: string,
+  mode: InterviewMode = 'full',
+  style: InterviewerStyle = 'professional'
+): string {
   const hour = new Date().getHours();
   const timeOfDay = hour < 11 ? 'pagi' : hour < 15 ? 'siang' : hour < 18 ? 'sore' : 'malam';
   const firstName = candidateName ? candidateName.trim().split(/\s+/)[0] : '';
   const nameCall = firstName ? `, ${firstName}` : '';
+  const sessionLabel =
+    mode === 'hrd'
+      ? 'tahap wawancara HRD'
+      : mode === 'user'
+        ? 'tahap wawancara User Teknis'
+        : 'wawancara kerja';
 
-  const roleGreetings: Record<string, string> = {
-    hendra: `Halo, selamat ${timeOfDay}${nameCall}. Terima kasih sudah meluangkan waktu untuk panggilan wawancara hari ini. Bagaimana kabarnya? Sebagai pembuka, silakan perkenalkan diri Anda secara singkat, ceritakan latar belakang sekolah serta pengalaman PKL Anda.`,
-    ratna: `Selamat ${timeOfDay}${nameCall}. Terima kasih sudah bergabung di sesi wawancara Quality Control. Sebelum masuk ke detail teknis, silakan perkenalkan diri Anda dan ceritakan pemahaman Anda tentang peran Quality Control di pabrik manufaktur.`,
-    suryo: `Selamat ${timeOfDay}${nameCall}. Terima kasih sudah hadir tepat waktu untuk wawancara tim Engineering. Boleh silakan perkenalkan diri Anda terlebih dahulu dan ceritakan keahlian dasar kelistrikan atau mekanik yang Anda kuasai.`,
-    anton: `Selamat ${timeOfDay}${nameCall}. Terima kasih sudah terhubung untuk sesi wawancara Logistik dan Gudang. Silakan perkenalkan diri Anda secara singkat dan ceritakan pengalaman Anda dalam pencatatan atau pengelolaan barang saat PKL.`
+  const divisionMap: Record<string, string> = {
+    hendra: 'tim HRD Rekrutmen',
+    ratna: 'bagian Quality Control',
+    suryo: 'bagian Engineering dan Maintenance',
+    anton: 'bagian Warehouse dan Logistik'
   };
+  const division = divisionMap[persona.id] || 'tim rekrutmen';
 
-  return roleGreetings[persona.id] || persona.greeting;
+  if (style === 'strict') {
+    return `Selamat ${timeOfDay}${nameCall}. Saya ${persona.name} dari ${division}. Kita akan langsung masuk ke ${sessionLabel} hari ini. Sebelum kita mulai, suara saya terdengar jelas di sana?`;
+  }
+
+  return `Halo, selamat ${timeOfDay}${nameCall}. Perkenalkan saya ${persona.name} dari ${division}. Terima kasih sudah hadir tepat waktu untuk ${sessionLabel} hari ini. Sebelum masuk ke pertanyaan inti, suara saya terdengar jelas dan bagaimana kabarnya hari ini?`;
+}
+
+export function getRealisticClosing(
+  persona: RecruiterPersonaInfo,
+  candidateName?: string,
+  answeredTurns: number = 0
+): string {
+  const firstName = candidateName ? candidateName.trim().split(/\s+/)[0] : '';
+  const nameSuffix = firstName ? ` ${firstName}` : '';
+
+  if (answeredTurns < 2) {
+    return `Baik${nameSuffix}, karena sesi panggilan kita berakhir lebih awal, catatan wawancara saya tutup sampai di sini dulu ya. Terima kasih sudah meluangkan waktu.`;
+  }
+
+  return `Baik, terima kasih banyak atas waktunya hari ini${nameSuffix}. Seluruh jawaban Anda sudah saya catat untuk dibahas bersama tim terkait. Untuk informasi tahap selanjutnya seperti wawancara lanjutan atau Medical Check-Up, tim HRD akan menghubungi Anda lewat WhatsApp atau email dalam 3 sampai 7 hari kerja. Sukses selalu ya.`;
 }
 
 export interface RecruiterPersonaInfo {
@@ -464,6 +510,108 @@ export const interviewQuestionsBank: Record<TargetRole, InterviewQuestionItem[]>
   ]
 };
 
+export const hrdCoreQuestions: InterviewQuestionItem[] = [
+  {
+    id: 'hrd-1',
+    role: 'operator',
+    question: 'Silakan perkenalkan diri Anda secara singkat, ceritakan asal sekolah, jurusan, kegiatan utama saat PKL, serta alasan Anda melamar posisi ini.',
+    interviewerPersona: 'HRD Industri Manufaktur',
+    expectedKeywords: ['nama', 'smk', 'jurusan', 'pkl', 'pengalaman', 'melamar', 'posisi'],
+    followUpPrompt: 'Selama PKL kemarin, bagian mana yang paling sering Anda tangani langsung dan berapa lama durasinya?',
+    idealAnswer: 'Saya lulusan SMK jurusan Teknik Mesin. Selama PKL 6 bulan di bengkel perakitan, saya membantu pengecekan komponen dan penyiapan alat sesuai SOP. Saya melamar posisi ini karena sesuai kompetensi saya dan ingin berkarier di industri manufaktur.'
+  },
+  {
+    id: 'hrd-2',
+    role: 'operator',
+    question: 'Setiap orang punya kelebihan dan kekurangan. Selain hal positif, apa satu kelemahan terbesar diri Anda yang pernah memengaruhi aktivitas kerja atau belajar, dan langkah nyata apa yang Anda lakukan untuk memperbaikinya?',
+    interviewerPersona: 'HRD Industri Manufaktur',
+    expectedKeywords: ['kelemahan', 'kekurangan', 'perbaiki', 'belajar', 'catatan', 'evaluasi'],
+    followUpPrompt: 'Boleh ceritakan satu contoh waktu kelemahan itu muncul saat PKL atau di sekolah?',
+    idealAnswer: 'Kelemahan saya dulu adalah kadang terlalu terburu-buru saat mengerjakan target yang menumpuk sehingga perlu cek ulang. Untuk memperbaikinya, sekarang saya membiasakan diri membuat urutan checklist dan melakukan pengecekan dua kali sebelum menyerahkan hasil kerja.'
+  },
+  {
+    id: 'hrd-3',
+    role: 'operator',
+    question: 'Ceritakan satu pengalaman nyata saat PKL atau praktik di sekolah ketika Anda pernah melakukan kesalahan, ditegur pembimbing, atau menghadapi perbedaan pendapat di tim. Bagaimana cara Anda menyelesaikannya?',
+    interviewerPersona: 'HRD Industri Manufaktur',
+    expectedKeywords: ['kesalahan', 'ditegur', 'perbaiki', 'tanggung jawab', 'solusi', 'tim', 'maaf'],
+    followUpPrompt: 'Apa pelajaran terpenting yang Anda ambil supaya kejadian itu tidak terulang?',
+    idealAnswer: 'Saat awal PKL, saya pernah salah mencatat kode part karena kurang teliti membaca label. Begitu ditegur pembimbing, saya langsung mengakui kelalaian, meminta maaf, mengecek ulang rak bersama senior, dan sejak itu selalu mencocokkan kode dua kali sebelum input.'
+  },
+  {
+    id: 'hrd-4',
+    role: 'operator',
+    question: 'Untuk kerja di lini pabrik, kondisi fisik dan kesehatan sangat dicek saat Medical Check-Up. Bagaimana kondisi mata Anda apakah memakai kacamata atau ada buta warna, apakah ada riwayat patah tulang atau sakit berat, dan apakah Anda siap berdiri penuh selama 8 jam kerja?',
+    interviewerPersona: 'HRD Industri Manufaktur',
+    expectedKeywords: ['sehat', 'mata', 'buta warna', 'mcu', 'berdiri', 'fisik', 'siap'],
+    followUpPrompt: 'Kalau pola tidur saat masuk shift malam nanti, bagaimana cara Anda mengaturnya?',
+    idealAnswer: 'Alhamdulillah kondisi fisik saya sehat, tidak buta warna, tidak ada riwayat patah tulang atau penyakit berat, dan tinggi serta berat badan saya proporsional. Saya juga rutin menjaga kebugaran sehingga siap bekerja berdiri selama satu shift penuh.'
+  },
+  {
+    id: 'hrd-5',
+    role: 'operator',
+    question: 'Pabrik kami menerapkan sistem kerja kontrak PKWT, 3 shift termasuk shift malam, lembur bila produksi tinggi, serta penempatan sesuai kebutuhan pabrik. Apakah orang tua mengizinkan dan apakah Anda punya rencana kuliah dalam 1 sampai 2 tahun ke depan?',
+    interviewerPersona: 'HRD Industri Manufaktur',
+    expectedKeywords: ['izin', 'orang tua', 'kontrak', 'shift', 'lembur', 'fokus kerja', 'tidak kuliah'],
+    followUpPrompt: 'Jika sewaktu-waktu ditempatkan di area produksi yang berbeda dari jurusan Anda, apakah Anda bersedia?',
+    idealAnswer: 'Orang tua saya sudah memberi izin penuh untuk bekerja sistem shift maupun kontrak di kawasan industri. Saat ini fokus utama saya adalah bekerja penuh waktu dan membangun pengalaman industri, sehingga belum berencana kuliah dalam waktu dekat.'
+  },
+  {
+    id: 'hrd-6',
+    role: 'operator',
+    question: 'Apa yang sudah Anda ketahui tentang bidang industri dan produk perusahaan yang Anda tuju, serta alasan konkret mengapa perusahaan sebaiknya memilih Anda dibanding pelamar SMK lainnya?',
+    interviewerPersona: 'HRD Industri Manufaktur',
+    expectedKeywords: ['produk', 'perusahaan', 'kualitas', 'disiplin', 'cepat belajar', 'kontribusi'],
+    followUpPrompt: 'Komitmen kehadiran seperti apa yang berani Anda janjikan selama masa kontrak pertama?',
+    idealAnswer: 'Saya mengetahui perusahaan ini bergerak di manufaktur komponen presisi dengan standar mutu dan keselamatan ketat. Keunggulan saya adalah sudah terbiasa dengan ritme bengkel, cepat beradaptasi dengan SOP baru, dan berkomitmen menjaga kehadiran penuh tanpa bolos.'
+  },
+  {
+    id: 'hrd-7',
+    role: 'operator',
+    question: 'Baik, pertanyaan dari saya sudah hampir selesai. Sebelum kita tutup sesi wawancara ini, apakah ada yang ingin Anda tanyakan kepada saya mengenai pekerjaan atau proses seleksi selanjutnya?',
+    interviewerPersona: 'HRD Industri Manufaktur',
+    expectedKeywords: ['tanya', 'pelatihan', 'proses', 'tahapan', 'mcu', 'kriteria'],
+    followUpPrompt: 'Baik, pertanyaan yang bagus.',
+    idealAnswer: 'Terima kasih Pak/Bu. Saya ingin menanyakan berapa lama perkiraan proses pengumuman hasil wawancara ini menuju tahap tes berikutnya atau Medical Check-Up, dan bekal apa yang perlu disiapkan jika nanti diterima bekerja?'
+  }
+];
+
+export function getInterviewAgenda(role: TargetRole, mode: InterviewMode = 'full'): InterviewQuestionItem[] {
+  const roleBank = interviewQuestionsBank[role] || interviewQuestionsBank.operator;
+  const hrdById = (id: string) => hrdCoreQuestions.find(q => q.id === id) || hrdCoreQuestions[0];
+
+  if (mode === 'hrd') {
+    return [
+      hrdById('hrd-1'),
+      hrdById('hrd-2'),
+      hrdById('hrd-3'),
+      hrdById('hrd-4'),
+      hrdById('hrd-5'),
+      roleBank[roleBank.length - 2] || hrdById('hrd-6'),
+      hrdById('hrd-6'),
+      hrdById('hrd-7')
+    ];
+  }
+
+  if (mode === 'user') {
+    return roleBank.slice(0, 9);
+  }
+
+  // 'full': Panel HRD + User Teknis (10 topik alur nyata)
+  return [
+    hrdById('hrd-1'),                 // 1. Perkenalan diri, sekolah, PKL, alasan melamar
+    roleBank[1] || roleBank[0],       // 2. Keahlian teknis / alat / mesin utama sesuai role
+    hrdById('hrd-2'),                 // 3. Kelebihan & kelemahan nyata + upaya perbaikan
+    hrdById('hrd-3'),                 // 4. Behavioral STAR: kesalahan / teguran / konflik tim
+    roleBank[4] || roleBank[2],       // 5. K3 / 5S / LOTO / SOP presisi
+    hrdById('hrd-4'),                 // 6. Screening fisik, kesehatan & MCU, siap berdiri 8 jam
+    roleBank[3] || roleBank[5],       // 7. Studi kasus masalah di line / mutu / troubleshooting
+    hrdById('hrd-5'),                 // 8. Komitmen kontrak PKWT, 3 shift, izin ortu, rencana kuliah
+    hrdById('hrd-6'),                 // 9. Pengetahuan perusahaan & nilai tambah kandidat
+    hrdById('hrd-7')                  // 10. Tanya balik kandidat
+  ];
+}
+
 export function evaluateUserInterviewResponse(
   userText: string,
   questionItem: InterviewQuestionItem
@@ -573,7 +721,15 @@ export async function generateAdaptiveFollowUp(
   baseQuestionItem: InterviewQuestionItem,
   conversationHistory: { role: 'user' | 'assistant'; content: string }[] = [],
   candidateProfile?: CandidateInterviewProfile,
-  maxTurns: number = 10
+  maxTurns: number = 10,
+  options?: {
+    interviewMode?: InterviewMode;
+    interviewerStyle?: InterviewerStyle;
+    topicIndex?: number;
+    totalTopics?: number;
+    probingCountOnTopic?: number;
+    isIceBreakingTurn?: boolean;
+  }
 ): Promise<{
   acknowledgement: string;
   adaptiveQuestionText: string;
@@ -582,6 +738,13 @@ export async function generateAdaptiveFollowUp(
   isProbing?: boolean;
   shouldWrapUp?: boolean;
 }> {
+  const interviewMode = options?.interviewMode || 'full';
+  const interviewerStyle = options?.interviewerStyle || 'professional';
+  const topicIndex = options?.topicIndex ?? nextQuestionIndex;
+  const totalTopics = options?.totalTopics ?? maxTurns;
+  const probingCountOnTopic = options?.probingCountOnTopic ?? 0;
+  const isIceBreakingTurn = Boolean(options?.isIceBreakingTurn);
+
   // 1. Try Live Backend LLM / Gemini Generation if server is online
   try {
     const res = await universalFetch(`${API_BASE_URL}/interview/generate-followup`, {
@@ -595,7 +758,13 @@ export async function generateAdaptiveFollowUp(
         baseQuestionText: baseQuestionItem.question,
         conversationHistory,
         candidateProfile,
-        maxTurns
+        maxTurns,
+        interviewMode,
+        interviewerStyle,
+        topicIndex,
+        totalTopics,
+        probingCountOnTopic,
+        isIceBreakingTurn
       })
     });
 
@@ -620,10 +789,26 @@ export async function generateAdaptiveFollowUp(
   const text = (userPreviousAnswer || '').toLowerCase().trim();
   const wordCount = text.split(/\s+/).filter(Boolean).length;
 
-  // Probing guard if answer is very short
-  if (wordCount > 0 && wordCount < 8 && nextQuestionIndex < maxTurns) {
-    const ack = 'Baik, saya tangkap poin awalnya.';
-    const q = 'Boleh diceritakan lebih detail contoh nyata saat PKL atau praktik di bengkel sekolah terkait hal tersebut?';
+  // Ice-breaking turn: candidate answered greeting/audio check -> move straight to topic 1
+  if (isIceBreakingTurn) {
+    const ack = interviewerStyle === 'strict' ? 'Baik, suara Anda jelas. Kita langsung mulai.' : 'Alhamdulillah, suara Anda terdengar jelas di sini.';
+    const firstTopicQ = baseQuestionItem.question;
+    return {
+      acknowledgement: ack,
+      adaptiveQuestionText: firstTopicQ,
+      fullSpokenDialogue: `${ack} ${firstTopicQ}`,
+      isAiLiveGenerated: false,
+      isProbing: false,
+      shouldWrapUp: false
+    };
+  }
+
+  // Probing guard if answer is very short and probing limit not reached
+  if (wordCount > 0 && wordCount < 10 && probingCountOnTopic < 1 && topicIndex < totalTopics - 1) {
+    const ack = interviewerStyle === 'strict'
+      ? 'Jawaban Anda masih terlalu singkat.'
+      : 'Baik, saya tangkap poin awalnya.';
+    const q = baseQuestionItem.followUpPrompt || 'Boleh ceritakan contoh konkret saat PKL atau praktik sekolah agar saya dapat gambaran nyatanya?';
     return {
       acknowledgement: ack,
       adaptiveQuestionText: q,
@@ -643,29 +828,20 @@ export async function generateAdaptiveFollowUp(
   const hasTeam = text.includes('tim') || text.includes('leader') || text.includes('atasan') || text.includes('lapor') || text.includes('komunikasi') || text.includes('teman');
 
   // Dynamic Acknowledgement Generation
-  let acknowledgement = 'Baik, terima kasih atas penjelasannya.';
+  let acknowledgement = 'Baik, saya catat jawaban Anda.';
   if (hasPkl && hasTech) {
-    acknowledgement = 'Bagus sekali, saya melihat Anda sudah memiliki bekal praktik kerja dan pemahaman teknis dasar yang cukup relevan.';
+    acknowledgement = 'Baik, bekal praktik dan pemahaman teknis dasar Anda cukup nyambung dengan kebutuhan kami.';
   } else if (hasQuality) {
-    acknowledgement = 'Sangat tepat, kepedulian terhadap standar kualitas dan detail adalah prinsip utama yang sangat kami hargai.';
+    acknowledgement = 'Oke, kesadaran soal standar mutu dan ketelitian itu penting di lini produksi.';
   } else if (hasStamina || hasDiscipline) {
-    acknowledgement = 'Saya catat kesiapan dan komitmen disiplin kerja yang Anda sampaikan barusan.';
+    acknowledgement = 'Baik, saya catat komitmen disiplin dan kesiapan kerja yang Anda sampaikan.';
   } else if (hasTeam) {
-    acknowledgement = 'Bagus, kemampuan koordinasi dan kepatuhan jalur komando memang sangat krusial di pabrik.';
+    acknowledgement = 'Paham, koordinasi dengan leader dan rekan satu tim memang krusial di pabrik.';
   } else if (wordCount >= 25) {
-    acknowledgement = 'Penjelasan yang cukup terstruktur dan lugas.';
-  } else {
-    acknowledgement = 'Baik, poin inti jawaban Anda sudah saya tangkap.';
+    acknowledgement = 'Penjelasan Anda cukup jelas dan runtut.';
   }
 
-  // Dynamic Question from Questions Bank (10 progressive stages, guaranteed unique per stage)
-  const baseBank = interviewQuestionsBank[role] || interviewQuestionsBank.operator;
-  const questionIndex = Math.min(nextQuestionIndex, baseBank.length - 1);
-  const currentBankItem = baseBank[questionIndex] || baseQuestionItem;
-
-  // Each stage uses its own distinct question from the 10-stage interview bank
-  const adaptiveQuestion = currentBankItem.question;
-
+  const adaptiveQuestion = baseQuestionItem.question;
   const fullSpokenDialogue = `${acknowledgement} ${adaptiveQuestion}`;
 
   return {
@@ -674,19 +850,23 @@ export async function generateAdaptiveFollowUp(
     fullSpokenDialogue,
     isAiLiveGenerated: false,
     isProbing: false,
-    shouldWrapUp: nextQuestionIndex >= maxTurns
+    shouldWrapUp: topicIndex >= totalTopics
   };
 }
 
 /**
  * Post-Call Comprehensive Session Evaluator
- * Calls /api/interview/evaluate-session to analyze entire transcript with Sumopod AI
+ * Calls /api/interview/evaluate-session to analyze entire transcript
  */
 export async function evaluateInterviewSessionWithAi(
   candidateName: string,
   targetRole: TargetRole,
   interviewerPersona: string,
-  transcript: Array<{ speaker: string; text: string; role?: string }>
+  transcript: Array<{ speaker: string; text: string; role?: string }>,
+  options?: {
+    interviewMode?: InterviewMode;
+    interviewerStyle?: InterviewerStyle;
+  }
 ): Promise<{
   totalAcceptanceProbability: number;
   relevanceScore: number;
@@ -697,6 +877,10 @@ export async function evaluateInterviewSessionWithAi(
   strengths: string[];
   weaknesses: string[];
   actionableFeedback: string;
+  recommendationStatus: HrdRecommendationStatus;
+  fillerWordsCount: number;
+  fillerWordsDetected: string[];
+  answerHighlights: AnswerHighlight[];
   isAiEvaluated: boolean;
 }> {
   // 1. Strict Candidate Response Verification
@@ -706,12 +890,12 @@ export async function evaluateInterviewSessionWithAi(
     t.speaker.toLowerCase().includes('anda') || 
     t.speaker.toLowerCase().includes('kandidat')
   );
-  const totalWords = candidateTurns
-    .map(t => t.text || '')
-    .join(' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
+  const combinedText = candidateTurns.map(t => t.text || '').join(' ').trim();
+  const totalWords = combinedText.split(/\s+/).filter(Boolean).length;
+
+  const fillerMatches = combinedText.toLowerCase().match(/\b(ee+|eh+|em+|hmm+|anu|apa ya|gitu lah|gitu sih|kayak|kayaknya)\b/g) || [];
+  const fillerWordsCount = fillerMatches.length;
+  const fillerWordsDetected = Array.from(new Set(fillerMatches)).slice(0, 6);
 
   // Zero responses guard: Candidate didn't answer or hung up immediately
   if (candidateTurns.length === 0 || totalWords < 4) {
@@ -728,6 +912,10 @@ export async function evaluateInterviewSessionWithAi(
         'Panggilan telepon diakhiri sebelum proses wawancara berlangsung'
       ],
       actionableFeedback: 'Nyalakan mikrofon Anda dan berbicaralah saat HRD selesai memberikan pertanyaan. Jangan menutup panggilan sebelum Anda menjawab agar kemampuan Anda dapat dinilai secara objektif.',
+      recommendationStatus: 'Belum Memenuhi Kualifikasi',
+      fillerWordsCount: 0,
+      fillerWordsDetected: [],
+      answerHighlights: [],
       isAiEvaluated: true
     };
   }
@@ -747,6 +935,18 @@ export async function evaluateInterviewSessionWithAi(
         'Sesi dihentikan sebelum aspek kesiapan kerja & shift pabrik dapat digali'
       ],
       actionableFeedback: 'Ikuti sesi wawancara hingga selesai (minimal 6-10 pertanyaan). Uraikan pengalaman PKL, keterampilan teknis, dan kesiapan shift kerja Anda secara mendalam menggunakan metode STAR.',
+      recommendationStatus: 'Belum Memenuhi Kualifikasi',
+      fillerWordsCount,
+      fillerWordsDetected,
+      answerHighlights: [
+        {
+          topic: 'Pembukaan / Perkenalan Diri',
+          candidateQuote: candidateTurns[0]?.text || '',
+          critique: 'Jawaban terlalu singkat sehingga HRD belum dapat menilai latar belakang, PKL, maupun kesiapan kerja Anda.',
+          betterAnswer: 'Selamat pagi Pak, saya lulusan SMK Teknik Mesin. Selama PKL 6 bulan di bagian perakitan, saya terbiasa mengikuti target harian dan aturan K3.',
+          rating: 'needs_improvement'
+        }
+      ],
       isAiEvaluated: true
     };
   }
@@ -759,7 +959,9 @@ export async function evaluateInterviewSessionWithAi(
         candidateName,
         targetRole,
         interviewerPersona,
-        transcript
+        transcript,
+        interviewMode: options?.interviewMode || 'full',
+        interviewerStyle: options?.interviewerStyle || 'professional'
       })
     });
 
@@ -767,8 +969,16 @@ export async function evaluateInterviewSessionWithAi(
       const data = await res.json();
       if (data.isAiEvaluated && data.evaluation) {
         const evalObj = data.evaluation;
+        const prob = typeof evalObj.totalAcceptanceProbability === 'number' ? evalObj.totalAcceptanceProbability : 0;
+        const defaultStatus: HrdRecommendationStatus =
+          prob >= 75
+            ? 'Direkomendasikan ke Tahap MCU / User'
+            : prob >= 55
+              ? 'Dipertimbangkan (Cadangan)'
+              : 'Belum Memenuhi Kualifikasi';
+
         return {
-          totalAcceptanceProbability: typeof evalObj.totalAcceptanceProbability === 'number' ? evalObj.totalAcceptanceProbability : 0,
+          totalAcceptanceProbability: prob,
           relevanceScore: typeof evalObj.relevanceScore === 'number' ? evalObj.relevanceScore : 0,
           articulationScore: typeof evalObj.articulationScore === 'number' ? evalObj.articulationScore : 0,
           etiquetteScore: typeof evalObj.etiquetteScore === 'number' ? evalObj.etiquetteScore : 0,
@@ -777,6 +987,10 @@ export async function evaluateInterviewSessionWithAi(
           strengths: Array.isArray(evalObj.strengths) && evalObj.strengths.length > 0 ? evalObj.strengths : ['Menghadiri sesi wawancara'],
           weaknesses: Array.isArray(evalObj.weaknesses) && evalObj.weaknesses.length > 0 ? evalObj.weaknesses : ['Tingkatkan penguasaan metode STAR'],
           actionableFeedback: evalObj.actionableFeedback || 'Latihlah artikulasi dan sampaikan bukti konkret saat menjawab pertanyaan.',
+          recommendationStatus: evalObj.recommendationStatus || defaultStatus,
+          fillerWordsCount: typeof evalObj.fillerWordsCount === 'number' ? evalObj.fillerWordsCount : fillerWordsCount,
+          fillerWordsDetected: Array.isArray(evalObj.fillerWordsDetected) ? evalObj.fillerWordsDetected : fillerWordsDetected,
+          answerHighlights: Array.isArray(evalObj.answerHighlights) ? evalObj.answerHighlights : [],
           isAiEvaluated: true
         };
       }
@@ -787,16 +1001,27 @@ export async function evaluateInterviewSessionWithAi(
 
   // Fallback Heuristic evaluation based on actual candidate turns
   const baseScore = Math.min(92, Math.max(15, Math.round(15 + (candidateTurns.length * 8) + (totalWords * 0.15))));
+  const fallbackStatus: HrdRecommendationStatus =
+    baseScore >= 75
+      ? 'Direkomendasikan ke Tahap MCU / User'
+      : baseScore >= 55
+        ? 'Dipertimbangkan (Cadangan)'
+        : 'Belum Memenuhi Kualifikasi';
+
   return {
     totalAcceptanceProbability: baseScore,
     relevanceScore: Math.min(95, baseScore),
     articulationScore: Math.min(95, Math.max(15, baseScore - 5)),
     etiquetteScore: Math.min(98, baseScore + 5),
     jobFitScore: Math.min(95, baseScore),
-    summary: `Kandidat telah menyelesaikan wawancara dengan ${candidateTurns.length} pertanyaan terartikulasi.`,
-    strengths: ['Aktif merespons setiap pertanyaan', 'Menunjukkan motivasi kerja tinggi'],
+    summary: `Kandidat telah menyelesaikan wawancara dengan ${candidateTurns.length} giliran percakapan (${totalWords} kata terartikulasi).`,
+    strengths: ['Aktif merespons setiap pertanyaan', 'Menunjukkan kesiapan mengikuti proses wawancara'],
     weaknesses: ['Perlu mempertajam contoh konkret pengalaman kerja dengan metode STAR'],
     actionableFeedback: 'Latihlah artikulasi secara rutin dan sampaikan contoh konkret dari pengalaman PKL Anda.',
+    recommendationStatus: fallbackStatus,
+    fillerWordsCount,
+    fillerWordsDetected,
+    answerHighlights: [],
     isAiEvaluated: false
   };
 }

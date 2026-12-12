@@ -1248,6 +1248,7 @@ function extractUserScores(scoreRows) {
           strengths: Array.isArray(evalObj.strengths) ? evalObj.strengths : [],
           weaknesses: Array.isArray(evalObj.weaknesses) ? evalObj.weaknesses : [],
           actionableFeedback: evalObj.actionableFeedback || '',
+          recommendationStatus: evalObj.recommendationStatus || null,
           targetRole: details.targetRole || null,
           recruiterPersona: details.recruiterPersona || null,
           transcript: Array.isArray(details.transcript) ? details.transcript : []
@@ -2630,7 +2631,13 @@ app.post('/api/interview/generate-followup', interviewChatLimiter, async (req, r
       baseQuestionText = '',
       conversationHistory = [], // Array of { role: 'user' | 'assistant', content: string }
       candidateProfile = {},
-      maxTurns = 10
+      maxTurns = 10,
+      interviewMode = 'full',
+      interviewerStyle = 'professional',
+      topicIndex = 0,
+      totalTopics = 10,
+      probingCountOnTopic = 0,
+      isIceBreakingTurn = false
     } = req.body || {};
 
     const cleanAnswer = String(userAnswer || '').trim().slice(0, 2000);
@@ -2652,28 +2659,48 @@ app.post('/api/interview/generate-followup', interviewChatLimiter, async (req, r
       targetCompany ? `Target Perusahaan: ${targetCompany}` : null
     ].filter(Boolean).join(' | ') || 'Lulusan SMK';
 
-    const systemPrompt = `Anda adalah ${interviewerPersona}, pewawancara HRD/User pabrik manufaktur Indonesia yang sedang melakukan wawancara kerja langsung (voice call) dengan seorang pelamar lulusan SMK.
-Posisi yang dilamar: ${String(targetRole).toUpperCase()}.
-Profil Kandidat: ${profileContext}.
-Giliran percakapan ke-${questionIndex} dari maksimal ${maxTurns} giliran.
-Topik panduan untuk giliran ini: "${baseQuestionText || 'Kesiapan dan kompetensi kerja'}".
+    const modeLabel = interviewMode === 'hrd'
+      ? 'Wawancara HRD Umum (Screening Karakter, Fisik/MCU, Komitmen Kontrak & Mental)'
+      : interviewMode === 'user'
+        ? 'Wawancara User Teknis (Kompetensi Alat/Mesin, K3, 5S, Mutu & Troubleshooting)'
+        : 'Wawancara Panel Lengkap (HRD + User Teknis Pabrik)';
 
-GAYA BICARA & KUALITAS WAWANCARA SUNGGUHAN:
-1. Berbicaralah dalam Bahasa Indonesia lisan yang 100% natural, hangat, tenang, sopan, dan profesional layaknya HRD pabrik Indonesia saat berdialog tatap muka atau telepon (gunakan "Anda", bukan "kamu" kecuali sapaan hangat; boleh sesekali menyebut nama depan kandidat "${firstName || 'Anda'}" secara alami, jangan di setiap kalimat).
-2. DILARANG memakai simbol markdown (*, **, #, bullet, numbering), tanda kurung panggung, atau emoji karena teks ini akan langsung dibacakan oleh suara AI (Text-to-Speech).
-3. DILARANG memulai respons dengan kata klise berulang seperti "Oh begitu ya", "Wah", "Menarik sekali" di setiap giliran. Berikan reaksi yang spesifik menyebut detail nyata yang baru saja diucapkan pelamar.
-4. ATURAN PROBING & ALUR PERCAKAPAN:
-   - Jika jawaban pelamar masih terlalu singkat (< 12 kata), mengambang, atau belum menjawab inti pertanyaan sebelumnya (dan giliran < ${maxTurns}), GALI LEBIH DALAM dengan ramah (set "isProbing": true) agar pelamar menceritakan contoh konkret (situasi, alat, tindakan, atau hasil saat PKL/sekolah).
-   - Jika kandidat malah bertanya balik atau meminta mengulang/menjelaskan pertanyaan, jawablah pertanyaan kandidat secara realistis dan ramah sebagai HRD pabrik, lalu arahkan kembali percakapan.
-   - Jika jawaban pelamar sudah cukup jelas dan relevan, berikan apresiasi atau komentar singkat yang nyambung dengan detail jawabannya, lalu ajukan 1 pertanyaan berikutnya sesuai topik panduan ("${baseQuestionText || 'Kompetensi kerja'}") dengan bahasa lisan yang mengalir alami.
-   - DILARANG KERAS mengulang pertanyaan atau topik yang sudah ditanyakan pada riwayat percakapan sebelumnya.
-5. Jika giliran >= ${maxTurns} dan poin-poin utama sudah cukup tervalidasi, set "shouldWrapUp": true dengan kalimat penutup yang alami dan sopan.
-6. Panjang "fullSpoken": maksimal 2-3 kalimat padat dan enak didengar (sekitar 25-55 kata).
+    const styleInstruction = interviewerStyle === 'strict'
+      ? 'GAYA PEWAWANCARA TEGAS (STRESS INTERVIEW HALUS): Bicara singkat, lugas, serius, langsung ke inti, dan jangan mudah terkesan atau memuji. Uji ketenangan mental pelamar dengan pertanyaan susulan yang kritis namun tetap sopan profesional tanpa merendahkan.'
+      : 'GAYA PEWAWANCARA PROFESIONAL LAPANGAN: Hangat namun objektif dan teliti layaknya HRD pabrik senior di Indonesia. Tidak asal memuji jawaban klise; selalu pastikan jawaban punya bukti nyata.';
+
+    const phaseInstruction = isIceBreakingTurn
+      ? `FASE PEMBUKAAN / ICE-BREAKING: Kandidat baru saja merespons cek suara dan sapaan awal Anda. Berikan tanggapan singkat yang ramah (5-10 kata), lalu langsung masuk ke pertanyaan inti pertama sesuai topik panduan berikut: "${baseQuestionText}". Anda WAJIB mengisi "isProbing": false dan "shouldWrapUp": false.`
+      : `FASE WAWANCARA INTI:
+- Topik agenda saat ini (${topicIndex}/${totalTopics}): "${baseQuestionText || 'Kesiapan dan kompetensi kerja'}".
+- Jumlah pendalaman (probing) yang sudah dilakukan pada topik ini: ${probingCountOnTopic} (batas maksimal probing pada 1 topik adalah 2 kali).
+- ATURAN ANTI-KLISE & BEHAVIORAL STAR CHALLENGE:
+  1) Jika jawaban pelamar masih terlalu singkat (< 12 kata), mengambang, atau hanya berupa janji normatif/klise (misal "saya disiplin, jujur, siap shift malam, pekerja keras" tanpa contoh nyata) DAN probingCountOnTopic < 2 serta topicIndex < totalTopics: JANGAN memuji berlebihan! Tanggapi secara netral/kritis yang konstruktif lalu GALI LEBIH DALAM ("isProbing": true) dengan meminta contoh kejadian nyata saat PKL/sekolah (Situasi, Tindakan, Hasil) atau cek konsistensi kebiasaan sehari-hari.
+  2) Jika probingCountOnTopic >= 2: WAJIB berhenti melakukan probing ("isProbing": false) dan segera lanjutkan ke topik panduan berikutnya: "${baseQuestionText}".
+  3) Jika kandidat bertanya balik (terutama saat sesi tanya jawab) atau meminta pengulangan/penjelasan pertanyaan: jawab pertanyaan kandidat secara realistis dan informatif layaknya HRD pabrik, lalu arahkan kelanjutan sesi.
+  4) Jika jawaban pelamar sudah cukup spesifik dan relevan: berikan tanggapan singkat yang menyebut detail nyata dari jawaban pelamar (tanpa kata klise "Oh begitu ya" / "Wah" berulang), lalu masuk ke topik panduan "${baseQuestionText}" dengan kalimat mengalir alami ("isProbing": false).
+  5) Jika topicIndex >= ${totalTopics} dan poin tanya balik kandidat sudah terjawab (atau kandidat menyatakan tidak ada pertanyaan lagi): tutup wawancara secara realistis ala HRD pabrik (sampaikan seluruh jawaban sudah dicatat untuk direview bersama tim, dan info tahap selanjutnya seperti wawancara lanjutan atau Medical Check-Up akan dikabari lewat WhatsApp/email dalam 3 sampai 7 hari kerja, TANPA menjanjikan lolos) serta set "shouldWrapUp": true.`;
+
+    const systemPrompt = `Anda adalah ${interviewerPersona}, pewawancara nyata di industri manufaktur Indonesia yang sedang melakukan panggilan wawancara kerja dengan seorang pelamar lulusan SMK.
+Posisi yang dilamar: ${String(targetRole).toUpperCase()}.
+Mode Sesi: ${modeLabel}.
+Profil Kandidat: ${profileContext}.
+Giliran percakapan ke-${questionIndex}.
+
+${styleInstruction}
+
+${phaseInstruction}
+
+ATURAN LISAN & OUTPUT:
+1. Gunakan Bahasa Indonesia lisan yang 100% natural seperti percakapan telepon HRD sungguhan di Indonesia (gunakan sapaan "Anda"; sesekali sebut nama depan "${firstName || 'Anda'}" secara wajar, jangan di setiap giliran).
+2. DILARANG memakai simbol markdown (*, **, #, bullet, angka daftar), tanda kurung panggung, atau emoji karena teks langsung dibacakan suara AI (TTS).
+3. DILARANG mengulang topik atau pertanyaan yang sudah ditanyakan pada riwayat percakapan.
+4. Panjang "fullSpoken": maksimal 2-3 kalimat padat dan enak didengar (sekitar 20-55 kata).
 
 Kembalikan HANYA objek JSON valid tanpa markdown:
 {
-  "acknowledgement": "Tanggapan lisan 1 kalimat yang merespons langsung isi jawaban kandidat",
-  "nextQuestion": "Pertanyaan lanjutan/probing/penutup 1-2 kalimat tanpa simbol markdown",
+  "acknowledgement": "Tanggapan lisan 1 kalimat yang objektif terhadap ucapan terakhir kandidat",
+  "nextQuestion": "Pertanyaan lanjutan / probing / kalimat penutup tanpa simbol markdown",
   "fullSpoken": "Gabungan alami acknowledgement + nextQuestion siap dibacakan suara",
   "isProbing": false,
   "shouldWrapUp": false
@@ -2796,10 +2823,29 @@ Kembalikan HANYA objek JSON valid tanpa markdown:
       }
     }
 
-    // 3. Fallback Heuristik yang Kontekstual (menggunakan baseQuestionText & probing jika terlalu singkat)
-    if (wordCount > 0 && wordCount < 8 && questionIndex < maxTurns) {
-      const probingAck = 'Baik, saya tangkap poin awalnya.';
-      const probingQ = 'Boleh diceritakan lebih detail contoh nyata saat PKL atau praktik di bengkel sekolah terkait hal tersebut?';
+    // 3. Fallback Heuristik yang Kontekstual
+    if (isIceBreakingTurn) {
+      const iceAck = interviewerStyle === 'strict'
+        ? 'Baik, suara Anda jelas. Kita langsung mulai.'
+        : 'Baik, terima kasih. Suara Anda terdengar jelas di sini.';
+      const firstQ = baseQuestionText || 'Silakan perkenalkan diri Anda secara singkat, ceritakan asal sekolah, jurusan, serta pengalaman PKL Anda.';
+      return res.json({
+        success: true,
+        isAiGenerated: false,
+        provider: 'heuristic',
+        acknowledgement: iceAck,
+        nextQuestion: firstQ,
+        fullSpoken: `${iceAck} ${firstQ}`,
+        isProbing: false,
+        shouldWrapUp: false
+      });
+    }
+
+    if (wordCount > 0 && wordCount < 10 && probingCountOnTopic < 1 && topicIndex < totalTopics - 1) {
+      const probingAck = interviewerStyle === 'strict'
+        ? 'Jawaban Anda masih terlalu singkat.'
+        : 'Baik, saya tangkap poin awalnya.';
+      const probingQ = 'Boleh diceritakan lebih spesifik contoh nyata saat PKL atau praktik di sekolah supaya saya mendapat gambaran lengkapnya?';
       return res.json({
         success: true,
         isAiGenerated: false,
@@ -2813,10 +2859,10 @@ Kembalikan HANYA objek JSON valid tanpa markdown:
     }
 
     const fallbackAck = [
-      'Baik, saya mencatat poin penting dari penjelasan Anda barusan.',
-      'Terima kasih, pengalaman yang Anda ceritakan cukup relevan dengan kebutuhan tim kami.',
-      'Paham, komitmen kerja seperti itu memang sangat penting di lingkungan industri.',
-      'Oke baik, penjelasan Anda cukup jelas dan runtut.'
+      'Baik, saya catat penjelasan Anda barusan.',
+      'Oke, poin pengalaman yang Anda ceritakan saya tangkap.',
+      'Paham, komitmen seperti itu memang perlu dibuktikan di lapangan.',
+      'Baik, kita lanjut ke poin berikutnya.'
     ][(questionIndex - 1) % 4];
     const nextTopicQ = baseQuestionText || 'Bagaimana cara Anda menjaga ketelitian dan keselamatan kerja saat menghadapi target produksi yang padat?';
 
@@ -2828,7 +2874,7 @@ Kembalikan HANYA objek JSON valid tanpa markdown:
       nextQuestion: nextTopicQ,
       fullSpoken: `${fallbackAck} ${nextTopicQ}`,
       isProbing: false,
-      shouldWrapUp: questionIndex >= maxTurns
+      shouldWrapUp: topicIndex >= totalTopics
     });
 
   } catch (err) {
@@ -2840,13 +2886,25 @@ Kembalikan HANYA objek JSON valid tanpa markdown:
 // ----------------------------------------------------------------------------
 // AI INTERVIEW COMPREHENSIVE SCORECARD EVALUATION ENDPOINT
 // ----------------------------------------------------------------------------
+// Helper deteksi filler words Bahasa Indonesia pada transkrip kandidat
+function detectInterviewFillerWords(candidateTurns) {
+  const combined = (candidateTurns || []).map(t => t.text || '').join(' ').toLowerCase();
+  const matches = combined.match(/\b(ee+|eh+|em+|hmm+|anu|apa ya|gitu lah|gitu sih|kayak|kayaknya)\b/g) || [];
+  return {
+    fillerWordsCount: matches.length,
+    fillerWordsDetected: Array.from(new Set(matches)).slice(0, 6)
+  };
+}
+
 app.post('/api/interview/evaluate-session', interviewChatLimiter, async (req, res) => {
   try {
     const {
       candidateName = 'Kandidat',
       targetRole = 'operator',
       interviewerPersona = 'Bapak Hendra',
-      transcript = [] // Array of { speaker: string, text: string, role?: string }
+      transcript = [], // Array of { speaker: string, text: string, role?: string }
+      interviewMode = 'full',
+      interviewerStyle = 'professional'
     } = req.body || {};
 
     const aiConfig = getAiConfig();
@@ -2873,6 +2931,8 @@ app.post('/api/interview/evaluate-session', interviewChatLimiter, async (req, re
       .split(/\s+/)
       .filter(Boolean).length;
 
+    const { fillerWordsCount, fillerWordsDetected } = detectInterviewFillerWords(candidateTurns);
+
     // CASE 1: Candidate did not speak at all or disconnected immediately (< 4 words)
     if (candidateTurns.length === 0 || candidateWordCount < 4) {
       return res.json({
@@ -2890,7 +2950,11 @@ app.post('/api/interview/evaluate-session', interviewChatLimiter, async (req, re
             'Kandidat tidak memberikan jawaban sama sekali atas pertanyaan HRD',
             'Panggilan ditutup sebelum proses wawancara berlangsung'
           ],
-          actionableFeedback: 'Nyalakan mikrofon Anda dan berbicaralah dengan lantang saat HRD selesai memberikan pertanyaan. Jangan menutup panggilan sebelum Anda menjawab agar kemampuan Anda dapat dinilai secara objektif.'
+          actionableFeedback: 'Nyalakan mikrofon Anda dan berbicaralah dengan lantang saat HRD selesai memberikan pertanyaan. Jangan menutup panggilan sebelum Anda menjawab agar kemampuan Anda dapat dinilai secara objektif.',
+          recommendationStatus: 'Belum Memenuhi Kualifikasi',
+          fillerWordsCount: 0,
+          fillerWordsDetected: [],
+          answerHighlights: []
         }
       });
     }
@@ -2912,12 +2976,24 @@ app.post('/api/interview/evaluate-session', interviewChatLimiter, async (req, re
             'Jawaban terputus dan sangat minim informasi',
             'Sesi dihentikan sebelum pertanyaan kompetensi teknis & motivasi kerja digali'
           ],
-          actionableFeedback: 'Ikuti sesi wawancara hingga selesai (minimal 6-10 pertanyaan). Jelaskan pengalaman, keterampilan teknis, dan kesiapan shift kerja Anda secara terstruktur menggunakan metode STAR.'
+          actionableFeedback: 'Ikuti sesi wawancara hingga selesai (minimal 6-10 pertanyaan). Jelaskan pengalaman, keterampilan teknis, dan kesiapan shift kerja Anda secara terstruktur menggunakan metode STAR.',
+          recommendationStatus: 'Belum Memenuhi Kualifikasi',
+          fillerWordsCount,
+          fillerWordsDetected,
+          answerHighlights: [
+            {
+              topic: 'Pembukaan / Perkenalan Diri',
+              candidateQuote: String(candidateTurns[0]?.text || '').slice(0, 180),
+              critique: 'Jawaban terlalu singkat sehingga HRD belum dapat menilai latar belakang, PKL, maupun kesiapan kerja Anda.',
+              betterAnswer: 'Selamat pagi Pak, nama saya Ahmad lulusan SMK Teknik Mesin. Selama PKL 6 bulan di bagian perakitan, saya terbiasa mengikuti target harian dan aturan K3.',
+              rating: 'needs_improvement'
+            }
+          ]
         }
       });
     }
 
-    // Helper normalisasi skor evaluasi 4 pilar
+    // Helper normalisasi skor evaluasi 4 pilar + rekomendasi HRD + bedah jawaban
     const finalizeEvaluation = (parsed) => {
       const rel = Math.max(0, Math.min(100, Number(parsed.relevanceScore) || 50));
       const art = Math.max(0, Math.min(100, Number(parsed.articulationScore) || 50));
@@ -2936,6 +3012,33 @@ app.post('/api/interview/evaluate-session', interviewChatLimiter, async (req, re
         finalTotal = Math.min(48, finalTotal);
       }
 
+      const derivedRec =
+        finalTotal >= 75
+          ? 'Direkomendasikan ke Tahap MCU / User'
+          : finalTotal >= 55
+            ? 'Dipertimbangkan (Cadangan)'
+            : 'Belum Memenuhi Kualifikasi';
+
+      const validRecs = [
+        'Direkomendasikan ke Tahap MCU / User',
+        'Dipertimbangkan (Cadangan)',
+        'Belum Memenuhi Kualifikasi'
+      ];
+      const recStatus = validRecs.includes(parsed.recommendationStatus) ? parsed.recommendationStatus : derivedRec;
+
+      const highlights = Array.isArray(parsed.answerHighlights)
+        ? parsed.answerHighlights
+            .filter(h => h && h.candidateQuote && h.critique)
+            .slice(0, 3)
+            .map(h => ({
+              topic: String(h.topic || 'Topik Wawancara').slice(0, 80),
+              candidateQuote: String(h.candidateQuote || '').slice(0, 220),
+              critique: String(h.critique || '').slice(0, 260),
+              betterAnswer: String(h.betterAnswer || '').slice(0, 320),
+              rating: h.rating === 'strong' ? 'strong' : 'needs_improvement'
+            }))
+        : [];
+
       return {
         totalAcceptanceProbability: finalTotal,
         relevanceScore: rel,
@@ -2945,7 +3048,11 @@ app.post('/api/interview/evaluate-session', interviewChatLimiter, async (req, re
         summary: parsed.summary || 'Sesi wawancara selesai.',
         strengths: Array.isArray(parsed.strengths) && parsed.strengths.length > 0 ? parsed.strengths : ['Aktif merespons pertanyaan HRD'],
         weaknesses: Array.isArray(parsed.weaknesses) && parsed.weaknesses.length > 0 ? parsed.weaknesses : ['Perlu memperkaya contoh konkret pengalaman PKL/praktik'],
-        actionableFeedback: parsed.actionableFeedback || 'Latihlah artikulasi dan jelaskan pengalaman dengan metode STAR (Situasi, Tugas, Aksi, Hasil).'
+        actionableFeedback: parsed.actionableFeedback || 'Latihlah artikulasi dan jelaskan pengalaman dengan metode STAR (Situasi, Tugas, Aksi, Hasil).',
+        recommendationStatus: recStatus,
+        fillerWordsCount,
+        fillerWordsDetected,
+        answerHighlights: highlights
       };
     };
 
@@ -2954,40 +3061,50 @@ app.post('/api/interview/evaluate-session', interviewChatLimiter, async (req, re
       .map(t => `${t.speaker}: ${String(t.text || '').slice(0, 1000)}`)
       .join('\n');
 
-    const evalPrompt = `Anda adalah Tim Asesor Rekrutmen & Asesmen HRD Industri Manufaktur untuk posisi "${String(targetRole).toUpperCase()}".
-Berikut adalah transkrip rekaman percakapan suara wawancara antara HRD (${interviewerPersona}) dengan kandidat (${candidateName}):
+    const evalPrompt = `Anda adalah Tim Asesor Rekrutmen & Asesmen HRD Industri Manufaktur untuk posisi "${String(targetRole).toUpperCase()}" (Mode: ${interviewMode}, Gaya: ${interviewerStyle}).
+Berikut adalah transkrip rekaman percakapan suara wawancara antara pewawancara (${interviewerPersona}) dengan kandidat (${candidateName}):
 
 --- TRANSKRIP LENGKAP ---
 ${transcriptFormatted}
 --- AKHIR TRANSKRIP ---
 
 PANDUAN PENILAIAN ASESMEN HRD:
-1. Hitung jumlah pertanyaan yang benar-benar dijawab oleh kandidat (${candidateName}).
+1. Hitung jumlah pertanyaan substansial yang benar-benar dijawab oleh kandidat (${candidateName}).
 2. Bobot 4 Pilar Penilaian:
-   - Relevance (Metode STAR & Ketepatan Jawaban): bobot 35%
-   - Articulation (Kelancaran & Kejelasan Artikulasi): bobot 20%
-   - Etiquette (Kesopanan, Sikap Positif & Profesional): bobot 20%
-   - Job Fit (Kesesuaian Karakter, Disiplin & Minat Kerja Manufaktur): bobot 25%
-   PENTING: Nilai totalAcceptanceProbability HARUS matematis selaras dengan rata-rata berbobot dari ke-4 pilar tersebut: (Relevance*0.35 + Articulation*0.20 + Etiquette*0.20 + JobFit*0.25).
+   - Relevance (Metode STAR, bukti konkret PKL/sekolah & ketepatan jawaban): bobot 35%
+   - Articulation (Kelancaran, kejelasan penyampaian & minim filler words; terdeteksi ${fillerWordsCount}x filler words): bobot 20%
+   - Etiquette (Kesopanan, kerendahan hati mengakui kekurangan/kesalahan & sikap profesional): bobot 20%
+   - Job Fit (Kesiapan fisik/MCU, 3 shift, kontrak PKWT, izin ortu & budaya 5S/K3): bobot 25%
+   PENTING: Nilai totalAcceptanceProbability HARUS matematis selaras dengan (Relevance*0.35 + Articulation*0.20 + Etiquette*0.20 + JobFit*0.25).
 3. Pedoman Jumlah Giliran Pertanyaan yang Selesai:
-   - Jika kandidat menyelesaikan 6 pertanyaan atau lebih dengan jawaban relevan: Berikan skor kelulusan 70% - 95%.
-   - Jika kandidat menyelesaikan 3 - 5 pertanyaan: Berikan skor 50% - 70% (kandidat berpotensi namun proses belum selesai penuh).
-   - Jika kandidat hanya menjawab 1 - 2 pertanyaan: Berikan skor 25% - 45% (sesi wawancara terputus di awal).
-4. Sikap Adil & Objektif:
-   Jika dalam transkrip terdapat pertanyaan dari pewawancara yang topiknya serupa/berulang, nilailah substansi dan konsistensi jawaban kandidat secara adil tanpa memotong skor secara berlebihan.
-5. DILARANG MENGARANG ATAU BERHALUSINASI tentang jawaban yang tidak pernah diucapkan kandidat. Evaluasi HANYA berdasarkan apa yang tertulis dalam transkrip di atas.
+   - Jika kandidat menyelesaikan 6+ giliran dengan jawaban berbobot & contoh nyata: skor 75% - 95%.
+   - Jika jawaban hanya klise/normatif tanpa bukti konkret meski selesai banyak giliran: skor 55% - 74%.
+   - Jika kandidat menyelesaikan 3 - 5 pertanyaan: skor 48% - 70%.
+   - Jika kandidat hanya menjawab 1 - 2 pertanyaan: skor 25% - 45%.
+4. Pilih 2-3 ucapan penting kandidat dari transkrip untuk "answerHighlights" (sertakan kutipan asli kandidat dari transkrip, kritik jujur HRD, dan contoh perbaikan jawaban yang lebih meyakinkan bagi HRD pabrik).
+5. DILARANG MENGARANG kutipan jawaban yang tidak pernah diucapkan kandidat di transkrip.
 
-Kembalikan HANYA format JSON valid tanpa tanda kutip markdown dan tanpa teks lain:
+Kembalikan HANYA format JSON valid tanpa markdown:
 {
   "totalAcceptanceProbability": <integer 0 - 100>,
   "relevanceScore": <integer 0 - 100>,
   "articulationScore": <integer 0 - 100>,
   "etiquetteScore": <integer 0 - 100>,
   "jobFitScore": <integer 0 - 100>,
+  "recommendationStatus": "<Pilih persis salah satu: 'Direkomendasikan ke Tahap MCU / User' | 'Dipertimbangkan (Cadangan)' | 'Belum Memenuhi Kualifikasi'>",
   "summary": "<Analisis performa kandidat secara objektif dan jujur 2-3 kalimat>",
   "strengths": ["<Kelebihan riil jawaban kandidat>", "<Kelebihan riil lainnya>"],
   "weaknesses": ["<Kekurangan atau kelemahan riil kandidat>", "<Kekurangan riil lainnya>"],
-  "actionableFeedback": "<Saran konkret langkah demi langkah agar kandidat dapat lolos wawancara nyata di pabrik>"
+  "actionableFeedback": "<Saran konkret langkah demi langkah agar kandidat dapat lolos wawancara nyata di pabrik>",
+  "answerHighlights": [
+    {
+      "topic": "<Topik pertanyaan, misal: Kesiapan Shift Malam / Kelemahan Diri>",
+      "candidateQuote": "<Kutipan singkat asli ucapan kandidat dari transkrip>",
+      "critique": "<Kritik/evaluasi jujur HRD dalam 1 kalimat>",
+      "betterAnswer": "<Contoh jawaban ideal yang lebih kuat dan realistis untuk lulusan SMK>",
+      "rating": "<'strong' atau 'needs_improvement'>"
+    }
+  ]
 }`;
 
     // 1. OpenAI / Sumopod Evaluator
@@ -3003,9 +3120,9 @@ Kembalikan HANYA format JSON valid tanpa tanda kutip markdown dan tanpa teks lai
             model: aiConfig.model,
             messages: [{ role: 'system', content: evalPrompt }],
             temperature: 0.3,
-            max_tokens: 700
+            max_tokens: 1100
           }),
-          signal: AbortSignal.timeout(18000)
+          signal: AbortSignal.timeout(20000)
         });
 
         if (evalRes.ok) {
@@ -3034,9 +3151,9 @@ Kembalikan HANYA format JSON valid tanpa tanda kutip markdown dan tanpa teks lai
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               contents: [{ parts: [{ text: evalPrompt }] }],
-              generationConfig: { responseMimeType: 'application/json', temperature: 0.3, maxOutputTokens: 700 }
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.3, maxOutputTokens: 1100 }
             }),
-            signal: AbortSignal.timeout(18000)
+            signal: AbortSignal.timeout(20000)
           }
         );
 
@@ -3058,6 +3175,12 @@ Kembalikan HANYA format JSON valid tanpa tanda kutip markdown dan tanpa teks lai
 
     // Heuristic Fallback based on genuine candidate metrics
     const baseScore = Math.min(92, Math.max(20, Math.round(15 + (candidateTurns.length * 8) + (candidateWordCount * 0.15))));
+    const fallbackStatus = baseScore >= 75
+      ? 'Direkomendasikan ke Tahap MCU / User'
+      : baseScore >= 55
+        ? 'Dipertimbangkan (Cadangan)'
+        : 'Belum Memenuhi Kualifikasi';
+
     res.json({
       success: true,
       isAiEvaluated: false,
@@ -3067,10 +3190,14 @@ Kembalikan HANYA format JSON valid tanpa tanda kutip markdown dan tanpa teks lai
         articulationScore: Math.min(95, Math.max(20, baseScore - 5)),
         etiquetteScore: Math.min(98, baseScore + 5),
         jobFitScore: Math.min(95, baseScore),
-        summary: `Kandidat telah menyelesaikan ${candidateTurns.length} pertanyaan wawancara dengan ${candidateWordCount} kata terartikulasi.`,
+        summary: `Kandidat telah menyelesaikan ${candidateTurns.length} giliran percakapan dengan ${candidateWordCount} kata terartikulasi.`,
         strengths: ['Menunjukkan komitmen dan kesiapan merespons pertanyaan'],
         weaknesses: ['Perlu mempertajam contoh konkret pengalaman kerja/PKL dengan metode STAR'],
-        actionableFeedback: 'Latihlah artikulasi secara teratur dan berikan jawaban yang lebih terstruktur mengenai kesiapan kerja Anda di lini industri.'
+        actionableFeedback: 'Latihlah artikulasi secara teratur dan berikan jawaban yang lebih terstruktur mengenai kesiapan kerja Anda di lini industri.',
+        recommendationStatus: fallbackStatus,
+        fillerWordsCount,
+        fillerWordsDetected,
+        answerHighlights: []
       }
     });
   } catch (err) {

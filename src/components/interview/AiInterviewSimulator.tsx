@@ -7,6 +7,12 @@ import {
   generateAdaptiveFollowUp,
   evaluateInterviewSessionWithAi,
   getPersonalizedGreeting,
+  getRealisticClosing,
+  getInterviewAgenda,
+  InterviewMode,
+  InterviewerStyle,
+  HrdRecommendationStatus,
+  AnswerHighlight,
   InterviewQuestionItem 
 } from '../../data/interview-data';
 import { sounds } from '../../utils/sound-effects';
@@ -95,7 +101,13 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
   // Session & Flow States
   const [sessionState, setSessionState] = useState<'idle' | 'interviewing' | 'evaluated'>('idle');
+  const [interviewMode, setInterviewMode] = useState<InterviewMode>('full');
+  const [interviewerStyle, setInterviewerStyle] = useState<InterviewerStyle>('professional');
   const [turnCount, setTurnCount] = useState<number>(0);
+  const [topicIndex, setTopicIndex] = useState<number>(0);
+  const [probingCount, setProbingCount] = useState<number>(0);
+  const [isProbingTurn, setIsProbingTurn] = useState<boolean>(false);
+  const [autoSubmitCountdown, setAutoSubmitCountdown] = useState<number | null>(null);
   const [userInputText, setUserInputText] = useState<string>('');
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [isAiSpeaking, setIsAiSpeaking] = useState<boolean>(false);
@@ -131,6 +143,10 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     strengths: string[];
     weaknesses: string[];
     actionableFeedback: string;
+    recommendationStatus?: HrdRecommendationStatus;
+    fillerWordsCount?: number;
+    fillerWordsDetected?: string[];
+    answerHighlights?: AnswerHighlight[];
     isAiEvaluated: boolean;
   } | null>(null);
   const [isEvaluatingPostCall, setIsEvaluatingPostCall] = useState<boolean>(false);
@@ -180,6 +196,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
   const recognitionRef = useRef<any>(null);
   const silenceTimerRef = useRef<any>(null);
+  const countdownIntervalRef = useRef<any>(null);
   const callTimerRef = useRef<any>(null);
   const recognitionActiveRef = useRef<boolean>(false);
   const audioRef = useRef<HTMLAudioElement | null>(null); // For server TTS playback & interrupt
@@ -191,6 +208,18 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   const speechSessionIdRef = useRef<number>(0);
 
   isMicMutedRef.current = isMicMuted;
+
+  const clearSilenceTimers = () => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    setAutoSubmitCountdown(null);
+  };
 
   // Synchronize Token Balance with storage & events
   useEffect(() => {
@@ -303,15 +332,33 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
           if (fullText) {
             setUserInputText(fullText);
 
-            if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-            // Relaxed natural pause: 3000ms (3.0 seconds) and at least 4 words so user doesn't get cut off mid-thought
-            if (fullText.split(/\s+/).length >= 4) {
-              silenceTimerRef.current = setTimeout(() => {
-                if (recognitionActiveRef.current && !isEvaluatingRef.current && !isSubmittingRef.current) {
-                  handleCommitRef.current?.(fullText);
+            clearSilenceTimers();
+            const wordTotal = fullText.split(/\s+/).filter(Boolean).length;
+            // Jawaban singkat (1-3 kata, mis. "Jelas Pak", "Kabar baik") pakai jeda 2.5s;
+            // jawaban sedang/panjang pakai jeda 3.8s agar tidak mudah terpotong saat berpikir.
+            const delayMs = wordTotal <= 3 ? 2500 : 3800;
+            let remainingSec = Math.ceil(delayMs / 1000);
+            setAutoSubmitCountdown(remainingSec);
+
+            countdownIntervalRef.current = setInterval(() => {
+              remainingSec -= 1;
+              if (remainingSec > 0) {
+                setAutoSubmitCountdown(remainingSec);
+              } else {
+                if (countdownIntervalRef.current) {
+                  clearInterval(countdownIntervalRef.current);
+                  countdownIntervalRef.current = null;
                 }
-              }, 3000);
-            }
+                setAutoSubmitCountdown(null);
+              }
+            }, 1000);
+
+            silenceTimerRef.current = setTimeout(() => {
+              clearSilenceTimers();
+              if (recognitionActiveRef.current && !isEvaluatingRef.current && !isSubmittingRef.current) {
+                handleCommitRef.current?.(fullText);
+              }
+            }, delayMs);
           }
         };
 
@@ -340,7 +387,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
           recognitionRef.current.stop();
         } catch (e) {}
       }
-      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      clearSilenceTimers();
     };
   }, []);
 
@@ -527,7 +574,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
   // Stop listening
   const stopListeningToUser = () => {
-    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    clearSilenceTimers();
     if (recognitionRef.current && recognitionActiveRef.current) {
       try {
         recognitionRef.current.stop();
@@ -560,11 +607,14 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     setIsEvaluatingPostCall(false);
     setSessionState('interviewing');
     setTurnCount(1);
+    setTopicIndex(0);
+    setProbingCount(0);
+    setIsProbingTurn(false);
     setUserInputText('');
     setTranscriptHistory([]);
     setAiEvaluation(null);
 
-    const initialGreeting = getPersonalizedGreeting(persona, activeUser?.name);
+    const initialGreeting = getPersonalizedGreeting(persona, activeUser?.name, interviewMode, interviewerStyle);
     setLatestAiDialogue(initialGreeting);
 
     const initialTurn: TranscriptTurn = {
@@ -590,10 +640,13 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     isSubmittingRef.current = true;
     try {
       stopListeningToUser();
-      sounds.playCorrect();
       setConversationStatus('evaluating');
 
       const currentTurn = turnCount;
+      const activeAgenda = getInterviewAgenda(targetRole, interviewMode);
+      const isIceBreaking = topicIndex === 0;
+      const targetTopicItem = activeAgenda[Math.min(topicIndex, activeAgenda.length - 1)] || activeAgenda[0];
+
       const candidateTurn: TranscriptTurn = {
         id: `turn-cand-${currentTurn}-${Date.now()}`,
         speaker: activeUser?.name || 'Kandidat (Anda)',
@@ -606,13 +659,10 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
       setTranscriptHistory(updatedTranscript);
       setUserInputText('');
 
-      if (currentTurn >= 11) {
+      if (currentTurn >= 16) {
         await handleEndCallAndEvaluate(updatedTranscript, false);
         return;
       }
-
-      const baseBank = interviewQuestionsBank[targetRole] || interviewQuestionsBank.operator;
-      const baseQuestion = baseBank[Math.min(currentTurn, baseBank.length - 1)] || baseBank[baseBank.length - 1];
 
       const historyForAi = updatedTranscript.map(t => ({
         role: (t.role === 'assistant' ? 'assistant' : 'user') as 'assistant' | 'user',
@@ -623,7 +673,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
         answer,
         targetRole,
         currentTurn,
-        baseQuestion,
+        targetTopicItem,
         historyForAi,
         {
           name: activeUser?.name,
@@ -631,12 +681,29 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
           major: activeUser?.major,
           targetCompany: activeUser?.targetCompany
         },
-        10
+        activeAgenda.length,
+        {
+          interviewMode,
+          interviewerStyle,
+          topicIndex,
+          totalTopics: activeAgenda.length,
+          probingCountOnTopic: probingCount,
+          isIceBreakingTurn: isIceBreaking
+        }
       );
       const aiSpeech = followUp.fullSpokenDialogue;
 
       setLatestAiDialogue(aiSpeech);
       setTurnCount(prev => prev + 1);
+
+      if (followUp.isProbing && !isIceBreaking && probingCount < 2) {
+        setProbingCount(prev => prev + 1);
+        setIsProbingTurn(true);
+      } else {
+        setTopicIndex(prev => prev + 1);
+        setProbingCount(0);
+        setIsProbingTurn(false);
+      }
 
       const aiNextTurn: TranscriptTurn = {
         id: `turn-ai-${currentTurn}-${Date.now()}`,
@@ -684,19 +751,22 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     setConversationStatus('evaluating');
 
     const currentTranscript = transcriptToEvaluate || transcriptHistory;
+    const answeredUserTurns = currentTranscript.filter(t => t.role === 'user').length;
+    const realisticClosing = getRealisticClosing(persona, activeUser?.name, answeredUserTurns);
 
     const evalPromise = evaluateInterviewSessionWithAi(
       activeUser?.name || 'Kandidat',
       targetRole,
       persona.name,
-      currentTranscript.map(t => ({ speaker: t.speaker, text: t.text, role: t.role }))
+      currentTranscript.map(t => ({ speaker: t.speaker, text: t.text, role: t.role })),
+      { interviewMode, interviewerStyle }
     );
 
     const closingPromise = skipClosingSpeech
       ? Promise.resolve()
       : new Promise<void>((resolve) => {
           const safetyTimer = setTimeout(() => resolve(), 12000);
-          speakText(persona.closing, () => {
+          speakText(realisticClosing, () => {
             clearTimeout(safetyTimer);
             resolve();
           });
@@ -927,6 +997,72 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
                       <p className="text-[10px] text-slate-400 font-medium mt-0.5">{r.subtitle}</p>
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Interview Mode & Interviewer Style Selectors */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-black uppercase tracking-wider text-slate-400 block mb-2.5">
+                    Jenis Tahap Wawancara:
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'full', title: 'Panel Lengkap', sub: 'HRD + User (10 Topik)' },
+                      { id: 'hrd', title: 'HRD Umum', sub: 'Karakter & MCU (8 Topik)' },
+                      { id: 'user', title: 'User Teknis', sub: 'Alat, K3 & 5S (9 Topik)' }
+                    ].map(m => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setInterviewMode(m.id as InterviewMode);
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all ${
+                          interviewMode === m.id
+                            ? 'bg-purple-500/10 border-purple-500 ring-2 ring-purple-500/20 dark:bg-purple-950/40'
+                            : isDark
+                              ? 'bg-slate-800/40 border-slate-700/60 hover:bg-slate-800'
+                              : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="font-black text-[11px] text-slate-800 dark:text-slate-100">{m.title}</div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">{m.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-black uppercase tracking-wider text-slate-400 block mb-2.5">
+                    Gaya Pewawancara:
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { id: 'professional', title: 'Standar Lapangan', sub: 'Objektif, hangat & teliti' },
+                      { id: 'strict', title: 'Tegas / Stress Test', sub: 'Kritis menguji mental' }
+                    ].map(st => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setInterviewerStyle(st.id as InterviewerStyle);
+                        }}
+                        className={`p-2.5 rounded-xl border text-left transition-all ${
+                          interviewerStyle === st.id
+                            ? 'bg-purple-500/10 border-purple-500 ring-2 ring-purple-500/20 dark:bg-purple-950/40'
+                            : isDark
+                              ? 'bg-slate-800/40 border-slate-700/60 hover:bg-slate-800'
+                              : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="font-black text-[11px] text-slate-800 dark:text-slate-100">{st.title}</div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 leading-tight">{st.sub}</div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -1238,7 +1374,15 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
               </h2>
               <p className="text-xs text-purple-300 font-medium">{persona.roleTitle}</p>
               <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] text-purple-200 font-medium mt-1">
-                <span>Tahap {turnCount <= 2 ? '1: Latar Belakang & PKL' : turnCount <= 4 ? '2: Keahlian Teknis & Mesin' : turnCount <= 6 ? '3: K3, 5S & Standar Presisi' : turnCount <= 8 ? '4: Ketahanan Fisik & 3 Shift' : turnCount <= 10 ? '5: Problem Solving & Kerjasama' : '6: Tanya Jawab Balik & Penutup'}</span>
+                <span>
+                  {topicIndex === 0
+                    ? 'Pembukaan & Cek Suara'
+                    : isProbingTurn
+                      ? `Pendalaman Jawaban (Probing • Topik ${Math.min(topicIndex, getInterviewAgenda(targetRole, interviewMode).length)}/${getInterviewAgenda(targetRole, interviewMode).length})`
+                      : `Topik ${Math.min(topicIndex, getInterviewAgenda(targetRole, interviewMode).length)}/${getInterviewAgenda(targetRole, interviewMode).length} • ${
+                          interviewMode === 'hrd' ? 'HRD Umum' : interviewMode === 'user' ? 'User Teknis' : 'Panel HRD + User'
+                        }`}
+                </span>
               </div>
             </div>
 
@@ -1363,7 +1507,10 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
                   <input
                     type="text"
                     value={userInputText}
-                    onChange={(e) => setUserInputText(e.target.value)}
+                    onChange={(e) => {
+                      clearSilenceTimers();
+                      setUserInputText(e.target.value);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && userInputText.trim()) {
                         handleCommitCandidateAnswer();
@@ -1412,6 +1559,25 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
               <div className="w-full max-w-xl bg-purple-500/20 border border-purple-400/40 rounded-2xl p-3 my-2 relative z-10 flex items-center justify-center gap-2 text-xs font-bold text-purple-100 animate-pulse">
                 <Sparkles className="w-4 h-4 text-amber-300" />
                 <span>HRD sedang menyusun laporan evaluasi &amp; skor kelulusan Anda...</span>
+              </div>
+            )}
+
+            {/* Auto-submit countdown indicator with Hold button */}
+            {autoSubmitCountdown !== null && conversationStatus === 'user_listening' && !isAiSpeaking && (
+              <div className="w-full max-w-xl bg-emerald-500/15 border border-emerald-400/40 rounded-2xl px-3.5 py-2 my-1 relative z-10 flex items-center justify-between gap-2 text-xs text-emerald-200">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <Clock className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+                  <span>Mengirim jawaban otomatis dalam <strong>{autoSubmitCountdown}</strong> detik...</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearSilenceTimers();
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/40 text-emerald-100 font-bold text-[11px] shrink-0"
+                >
+                  Tahan / Masih Bicara
+                </button>
               </div>
             )}
 
@@ -1556,9 +1722,33 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
               <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
                 Probabilitas Kelulusan Interview: {aiEvaluation.totalAcceptanceProbability}%
               </h2>
-              <p className="text-xs text-purple-200 mt-1 max-w-lg leading-relaxed">
+              {aiEvaluation.recommendationStatus && (
+                <div className={`mt-2 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-black border ${
+                  aiEvaluation.recommendationStatus.includes('Direkomendasikan')
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : aiEvaluation.recommendationStatus.includes('Dipertimbangkan')
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                }`}>
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Status HRD: {aiEvaluation.recommendationStatus}</span>
+                </div>
+              )}
+              <p className="text-xs text-purple-200 mt-2 max-w-lg leading-relaxed">
                 {aiEvaluation.summary}
               </p>
+              {typeof aiEvaluation.fillerWordsCount === 'number' && (
+                <div className="mt-2 text-[11px] text-purple-300/90 flex flex-wrap items-center justify-center gap-2">
+                  <span>
+                    Deteksi Filler Words: <strong className={aiEvaluation.fillerWordsCount <= 2 ? 'text-emerald-300' : 'text-amber-300'}>{aiEvaluation.fillerWordsCount}x</strong>
+                  </span>
+                  {aiEvaluation.fillerWordsDetected && aiEvaluation.fillerWordsDetected.length > 0 && (
+                    <span className="text-purple-200/75">
+                      ({aiEvaluation.fillerWordsDetected.join(', ')})
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 4 Pillars Grid */}
@@ -1634,6 +1824,63 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
             </div>
 
           </div>
+
+          {/* Bedah Jawaban Spesifik & Contoh Ideal HRD */}
+          {Array.isArray(aiEvaluation.answerHighlights) && aiEvaluation.answerHighlights.length > 0 && (
+            <div className={`border rounded-2xl p-4 space-y-3 ${
+              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+            }`}>
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
+                <span className="text-xs font-black uppercase text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <MessageSquare className="w-4 h-4 text-purple-500" />
+                  <span>Bedah Jawaban Anda &amp; Contoh Jawaban Ideal HRD</span>
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                {aiEvaluation.answerHighlights.map((hl, idx) => (
+                  <div
+                    key={idx}
+                    className={`p-3.5 rounded-2xl border space-y-2 text-xs ${
+                      hl.rating === 'strong'
+                        ? isDark ? 'bg-emerald-950/20 border-emerald-800/50' : 'bg-emerald-50/70 border-emerald-200'
+                        : isDark ? 'bg-amber-950/20 border-amber-800/50' : 'bg-amber-50/70 border-amber-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-black text-slate-800 dark:text-slate-100">{hl.topic}</span>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        hl.rating === 'strong'
+                          ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
+                          : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                      }`}>
+                        {hl.rating === 'strong' ? 'Sudah Kuat' : 'Perlu Penguatan'}
+                      </span>
+                    </div>
+
+                    <div className="italic text-slate-600 dark:text-slate-300">
+                      <span className="font-bold not-italic text-slate-500 dark:text-slate-400">Ucapan Anda: </span>
+                      "{hl.candidateQuote}"
+                    </div>
+
+                    <div className="text-slate-700 dark:text-slate-200">
+                      <span className="font-bold text-purple-600 dark:text-purple-300">Catatan HRD: </span>
+                      {hl.critique}
+                    </div>
+
+                    {hl.betterAnswer && (
+                      <div className={`p-2.5 rounded-xl border text-[11px] leading-relaxed ${
+                        isDark ? 'bg-slate-900/80 border-slate-700 text-emerald-200' : 'bg-white border-emerald-200 text-emerald-900'
+                      }`}>
+                        <span className="font-bold block text-emerald-600 dark:text-emerald-400 mb-0.5">Contoh Jawaban Lebih Kuat:</span>
+                        "{hl.betterAnswer}"
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Full Conversation Transcript Box */}
           <div className={`border rounded-2xl p-4 space-y-3 ${
