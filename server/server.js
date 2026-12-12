@@ -4,45 +4,69 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const mysql = require('mysql2/promise');
+const crypto = require('crypto');
 require('dotenv').config();
 
-// ─── Microsoft Edge TTS — WebSocket client (id-ID-ArdiNeural male / id-ID-GadisNeural female) ───
-// Uses ws package (standard, no pnpm required). Connects directly to Microsoft Edge Speech API.
-const WebSocket = require('ws');
+// ─── Helper: Sanitasi Teks agar TTS berbicara alami tanpa membaca simbol markdown/emoji ───
+function sanitizeTextForTTS(rawText) {
+  if (!rawText) return '';
+  return String(rawText)
+    .replace(/[*_`~#>]+/g, ' ')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-const EDGE_TTS_VOICE_MAP = {
-  'onyx':    'id-ID-ArdiNeural',   // Bapak Hendra — deep Indonesian male
-  'echo':    'id-ID-ArdiNeural',   // Bapak Suryo
-  'fable':   'id-ID-ArdiNeural',   // Bapak Anton
-  'nova':    'id-ID-GadisNeural',  // Ibu Ratna — warm Indonesian female
-  'alloy':   'id-ID-GadisNeural',
-  'shimmer': 'id-ID-GadisNeural',
+// ─── Microsoft Edge TTS — WebSocket client dengan Sec-MS-GEC Token ───
+const WebSocket = require('ws');
+const EDGE_TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
+const EDGE_CLIENT_VERSION = '1-143.0.3650.75';
+const WINDOWS_FILE_TIME_EPOCH = 11644473600n;
+
+function generateSecMsGecToken() {
+  const currentSeconds = BigInt(Math.floor(Date.now() / 1000));
+  const ticks = (currentSeconds + WINDOWS_FILE_TIME_EPOCH) * 10000000n;
+  const roundedTicks = ticks - (ticks % 3000000000n);
+  const strToHash = `${roundedTicks}${EDGE_TRUSTED_CLIENT_TOKEN}`;
+  return crypto.createHash('sha256').update(strToHash, 'ascii').digest('hex').toUpperCase();
+}
+
+const EDGE_TTS_VOICE_PROFILES = {
+  'onyx':    { voice: 'id-ID-ArdiNeural',  rate: '-2%', pitch: '-2Hz' }, // Bapak Hendra — tegas, wibawa
+  'echo':    { voice: 'id-ID-ArdiNeural',  rate: '-4%', pitch: '-5Hz' }, // Bapak Suryo — teknik, berwibawa
+  'fable':   { voice: 'id-ID-ArdiNeural',  rate: '+0%', pitch: '+1Hz' }, // Bapak Anton — lugas, ramah
+  'nova':    { voice: 'id-ID-GadisNeural', rate: '-1%', pitch: '+1Hz' }, // Ibu Ratna — jernih, profesional
+  'alloy':   { voice: 'id-ID-GadisNeural', rate: '+0%', pitch: '+0Hz' },
+  'shimmer': { voice: 'id-ID-GadisNeural', rate: '-2%', pitch: '+2Hz' },
 };
 
-// TikTok TTS voice mapping (HTTP-based, works from any VPS via Cloudflare)
+// TikTok TTS voice mapping (HTTP-based fallback)
 // id_001 = Indonesian Male, id_002 = Indonesian Female
 const TIKTOK_TTS_VOICE_MAP = {
-  'onyx':    'id_001',  // Indonesian Male
+  'onyx':    'id_001',
   'echo':    'id_001',
   'fable':   'id_001',
-  'nova':    'id_002',  // Indonesian Female
+  'nova':    'id_002',
   'alloy':   'id_002',
   'shimmer': 'id_002',
 };
 
-function generateEdgeTTS(text, voiceKey) {
+function generateEdgeTTS(rawText, voiceKey) {
   return new Promise((resolve, reject) => {
-    const voiceName = EDGE_TTS_VOICE_MAP[voiceKey] || 'id-ID-ArdiNeural';
-    // Random connection ID (replaces uuid)
+    const cleanText = sanitizeTextForTTS(rawText);
+    if (!cleanText) return reject(new Error('Empty TTS text'));
+
+    const profile = EDGE_TTS_VOICE_PROFILES[voiceKey] || EDGE_TTS_VOICE_PROFILES.onyx;
     const connId = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
-    const wsUrl = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=6A5AA1D4EAFF4E9FB37E23D68491D6F4&ConnectionId=${connId}`;
+    const gecToken = generateSecMsGecToken();
+    const wsUrl = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${EDGE_TRUSTED_CLIENT_TOKEN}&Sec-MS-GEC=${gecToken}&Sec-MS-GEC-Version=${EDGE_CLIENT_VERSION}&ConnectionId=${connId}`;
 
     const ws = new WebSocket(wsUrl, {
       headers: {
         'Pragma': 'no-cache',
         'Cache-Control': 'no-cache',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0',
-        'Origin': 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0',
+        'Origin': 'chrome-extension://jdiccldimpdajkfdkhjokphbbflffglp',
       }
     });
 
@@ -68,7 +92,8 @@ function generateEdgeTTS(text, voiceKey) {
         `X-Timestamp:${ts}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n` +
         `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}`
       );
-      const ssml = `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='id-ID'><voice name='${voiceName}'><prosody rate='-5%'>${text.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&apos;','"':'&quot;'}[c]))}</prosody></voice></speak>`;
+      const escaped = cleanText.replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+      const ssml = `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='id-ID'><voice name='${profile.voice}'><prosody rate='${profile.rate}' pitch='${profile.pitch}'>${escaped}</prosody></voice></speak>`;
       ws.send(
         `X-RequestId:${connId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${new Date().toISOString()}\r\nPath:ssml\r\n\r\n${ssml}`
       );
@@ -103,9 +128,62 @@ function generateEdgeTTS(text, voiceKey) {
   });
 }
 
-// ─── TikTok TTS — HTTP via Cloudflare Workers (no WebSocket, always accessible) ───
-// voice id_001 = Indonesian Male (100% logat asli Indonesia tanpa aksen bule/asing)
-async function generateTikTokTTS(text, voiceKey) {
+// ─── Google Translate TTS — Indonesian fallback (tl=id) ───
+async function generateGoogleTTS(rawText) {
+  const cleanText = sanitizeTextForTTS(rawText);
+  if (!cleanText) throw new Error('Google TTS: empty text');
+
+  // Split into chunks <= 180 chars respecting sentence/word boundaries
+  const sentences = cleanText.match(/[^.!?]+[.!?]*/g) || [cleanText];
+  const chunks = [];
+  let current = '';
+  for (const s of sentences) {
+    const trimmed = s.trim();
+    if (!trimmed) continue;
+    if ((current + ' ' + trimmed).trim().length <= 180) {
+      current = (current + ' ' + trimmed).trim();
+    } else {
+      if (current) chunks.push(current);
+      if (trimmed.length <= 180) {
+        current = trimmed;
+      } else {
+        const words = trimmed.split(/\s+/);
+        let part = '';
+        for (const w of words) {
+          if ((part + ' ' + w).trim().length <= 180) {
+            part = (part + ' ' + w).trim();
+          } else {
+            if (part) chunks.push(part);
+            part = w.slice(0, 180);
+          }
+        }
+        current = part;
+      }
+    }
+  }
+  if (current) chunks.push(current);
+
+  const buffers = [];
+  for (const chunk of chunks) {
+    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=id&q=${encodeURIComponent(chunk)}`;
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'
+      },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!resp.ok) throw new Error(`Google TTS HTTP ${resp.status}`);
+    const arr = await resp.arrayBuffer();
+    if (arr.byteLength > 0) buffers.push(Buffer.from(arr));
+  }
+  if (buffers.length === 0) throw new Error('Google TTS: no audio data');
+  return Buffer.concat(buffers);
+}
+
+// ─── TikTok TTS — HTTP via Cloudflare Workers ───
+async function generateTikTokTTS(rawText, voiceKey) {
+  const text = sanitizeTextForTTS(rawText);
+  if (!text) throw new Error('TikTok TTS: empty text');
   const voice = TIKTOK_TTS_VOICE_MAP[voiceKey] || 'id_001';
   if (text.length <= 280) {
     const resp = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
@@ -145,6 +223,67 @@ async function generateTikTokTTS(text, voiceKey) {
     }
   }
   throw new Error('TikTok TTS: no audio data in response');
+}
+
+// ─── OpenAI Official TTS Helper (gpt-4o-mini-tts with Indonesian instructions -> fallback tts-1) ───
+async function generateOpenAITTS(rawText, voice, speed, aiConfig) {
+  const cleanText = sanitizeTextForTTS(rawText);
+  if (!cleanText || !aiConfig.hasOfficialTts) throw new Error('OpenAI TTS not configured');
+
+  const isMale = voice === 'onyx' || voice === 'echo' || voice === 'fable' || voice === 'ardi';
+  const openAiVoice = isMale
+    ? (voice === 'echo' || voice === 'fable' ? voice : 'onyx')
+    : (voice === 'shimmer' || voice === 'alloy' ? voice : 'nova');
+
+  // 1. Prioritaskan gpt-4o-mini-tts agar mendukung instructions Bahasa Indonesia natural
+  try {
+    const miniRes = await fetch(`${aiConfig.baseUrl}/audio/speech`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${aiConfig.apiKey}`
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini-tts',
+        input: cleanText,
+        voice: openAiVoice,
+        instructions: 'Berbicaralah dalam Bahasa Indonesia asli yang sangat natural, hangat, jelas, dan berwibawa seperti pewawancara HRD pabrik di Indonesia. Gunakan pelafalan lokal Indonesia yang fasih tanpa aksen asing/Inggris, dengan jeda napas dan intonasi percakapan alami.'
+      }),
+      signal: AbortSignal.timeout(12000)
+    });
+    if (miniRes.ok) {
+      const contentType = miniRes.headers.get('content-type') || 'audio/mpeg';
+      const buf = Buffer.from(await miniRes.arrayBuffer());
+      if (buf.length > 0) {
+        return { buffer: buf, contentType, voice: openAiVoice, model: 'gpt-4o-mini-tts' };
+      }
+    }
+  } catch (_) {}
+
+  // 2. Fallback ke tts-1
+  const ttsRes = await fetch(`${aiConfig.baseUrl}/audio/speech`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${aiConfig.apiKey}`
+    },
+    body: JSON.stringify({
+      model: 'tts-1',
+      input: cleanText,
+      voice: openAiVoice,
+      speed: speed || (isMale ? 0.94 : 0.98)
+    }),
+    signal: AbortSignal.timeout(12000)
+  });
+
+  if (!ttsRes.ok) {
+    const errText = await ttsRes.text();
+    throw new Error(`OpenAI TTS HTTP ${ttsRes.status}: ${errText.slice(0, 120)}`);
+  }
+  const contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
+  const buf = Buffer.from(await ttsRes.arrayBuffer());
+  if (buf.length === 0) throw new Error('OpenAI TTS returned empty buffer');
+  return { buffer: buf, contentType, voice: openAiVoice, model: 'tts-1' };
 }
 
 
@@ -220,6 +359,23 @@ const generalApiLimiter = rateLimit({
   validate: { xForwardedForHeader: false }
 });
 app.use('/api/', generalApiLimiter);
+
+const interviewChatLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  message: { success: false, message: 'Batas simulasi wawancara tercapai sementara. Coba lagi dalam beberapa menit.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { xForwardedForHeader: false }
+});
+const interviewTtsLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: { success: false, message: 'Terlalu banyak permintaan audio suara AI. Coba lagi sebentar lagi.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { xForwardedForHeader: false }
+});
 
 // ─── SECURITY: requireAdmin Middleware ───
 // Admin routes are protected by X-Admin-Key header matching ADMIN_SECRET_KEY in .env
@@ -565,6 +721,16 @@ try {
         }
       } catch (e) {}
 
+      // Migration for AI Interview Tokens
+      try {
+        const [colTokens] = await pool.query("SHOW COLUMNS FROM users LIKE 'interview_tokens'");
+        if (colTokens.length === 0) {
+          await pool.query("ALTER TABLE users ADD COLUMN interview_tokens INT NOT NULL DEFAULT 1");
+          await pool.query("UPDATE users SET interview_tokens = 99 WHERE is_admin = TRUE AND interview_tokens <= 1");
+          console.log("[MySQL Schema] Successfully added column interview_tokens to users table");
+        }
+      } catch (e) {}
+
       // Migrations for education_videos (upload & orientation support)
       try {
         await pool.query(`ALTER TABLE education_videos ADD COLUMN video_source VARCHAR(50) DEFAULT 'youtube' AFTER duration`);
@@ -888,6 +1054,7 @@ app.post('/api/auth/verify-registration-otp', otpVerifyLimiter, async (req, res)
       targetCompany: company,
       overallStatus: 'Perlu Latihan',
       completedTestsCount: 0,
+      interviewTokens: 1,
       createdAt: new Date().toISOString(),
       isAdmin: false
     };
@@ -1070,8 +1237,21 @@ function extractUserScores(scoreRows) {
       }
       // 7. Interview AI HRD
       if (sr.test_type === 'interview' && interviewScore === null) {
-        interviewScore = details.probability ?? details.totalAcceptanceProbability ?? details.score ?? null;
-        interviewRubric = details;
+        const evalObj = details.evaluation || details;
+        interviewScore = evalObj.totalAcceptanceProbability ?? details.probability ?? details.score ?? null;
+        interviewRubric = {
+          starScore: evalObj.relevanceScore ?? evalObj.starScore ?? null,
+          vocalScore: evalObj.articulationScore ?? evalObj.vocalScore ?? null,
+          ethicsScore: evalObj.etiquetteScore ?? evalObj.ethicsScore ?? null,
+          jobFitScore: evalObj.jobFitScore ?? null,
+          summary: evalObj.summary || '',
+          strengths: Array.isArray(evalObj.strengths) ? evalObj.strengths : [],
+          weaknesses: Array.isArray(evalObj.weaknesses) ? evalObj.weaknesses : [],
+          actionableFeedback: evalObj.actionableFeedback || '',
+          targetRole: details.targetRole || null,
+          recruiterPersona: details.recruiterPersona || null,
+          transcript: Array.isArray(details.transcript) ? details.transcript : []
+        };
       }
     });
   }
@@ -1274,6 +1454,8 @@ app.post('/api/login', loginLimiter, async (req, res) => {
         psychotestScore: scores.psychotestScore,
         mechanicalScore: scores.mechanicalScore,
         interviewScore: scores.interviewScore,
+        interviewRubric: scores.interviewRubric,
+        interviewTokens: user.interview_tokens !== undefined && user.interview_tokens !== null ? user.interview_tokens : (user.is_admin ? 99 : 1),
         createdAt: user.created_at,
         isAdmin: Boolean(user.is_admin),
         streakDays: user.streak_days !== undefined && user.streak_days !== null ? user.streak_days : 3,
@@ -1297,7 +1479,7 @@ const handleGetCandidates = async (req, res) => {
     const [users] = await pool.query(`
       SELECT 
         u.id, u.name, u.phone, u.email, u.school, u.npsn, u.major, u.gender, u.height, u.weight, u.avatar_url, u.address,
-        u.target_role, u.target_company, u.overall_status, u.is_admin, u.created_at, u.last_active,
+        u.target_role, u.target_company, u.overall_status, u.is_admin, u.interview_tokens, u.created_at, u.last_active,
         COUNT(ts.id) as completed_tests_count
       FROM users u
       LEFT JOIN test_scores ts ON u.id = ts.user_id
@@ -1340,6 +1522,8 @@ const handleGetCandidates = async (req, res) => {
         psychotestScore: scores.psychotestScore,
         mechanicalScore: scores.mechanicalScore,
         interviewScore: scores.interviewScore,
+        interviewRubric: scores.interviewRubric,
+        interviewTokens: u.interview_tokens !== undefined && u.interview_tokens !== null ? u.interview_tokens : (u.is_admin ? 99 : 1),
         createdAt: u.created_at,
         lastActive: u.last_active ? new Date(u.last_active).toLocaleString('id-ID') : 'Baru saja',
         isAdmin: Boolean(u.is_admin)
@@ -1455,6 +1639,7 @@ const handleCandidateReport = async (req, res) => {
       mechanicalScore: scores.mechanicalScore,
       interviewScore: scores.interviewScore,
       interviewRubric: scores.interviewRubric,
+      interviewTokens: u.interview_tokens !== undefined && u.interview_tokens !== null ? u.interview_tokens : (u.is_admin ? 99 : 1),
       createdAt: u.created_at,
       lastActive: u.last_active ? new Date(u.last_active).toLocaleString('id-ID') : 'Baru saja',
       isAdmin: Boolean(u.is_admin),
@@ -1861,6 +2046,8 @@ app.get('/api/user/profile/:userId', async (req, res) => {
         psychotestScore: scores.psychotestScore,
         mechanicalScore: scores.mechanicalScore,
         interviewScore: scores.interviewScore,
+        interviewRubric: scores.interviewRubric,
+        interviewTokens: u.interview_tokens !== undefined && u.interview_tokens !== null ? u.interview_tokens : (u.is_admin ? 99 : 1),
         createdAt: u.created_at,
         isAdmin: Boolean(u.is_admin),
         streakDays: u.streak_days !== undefined && u.streak_days !== null ? u.streak_days : 3,
@@ -1952,6 +2139,77 @@ const handleUpdateProfile = async (req, res) => {
 
 app.put('/api/user/profile', handleUpdateProfile);
 app.post('/api/user/profile', handleUpdateProfile);
+
+// ----------------------------------------------------------------------------
+// 8B. INTERVIEW TOKEN MANAGEMENT (MYSQL BACKED)
+// ----------------------------------------------------------------------------
+app.post('/api/user/interview-tokens/deduct', async (req, res) => {
+  try {
+    const { userId } = req.body || {};
+    if (!userId) {
+      return res.status(400).json({ success: false, message: 'userId diperlukan.' });
+    }
+
+    const [rows] = await pool.query('SELECT id, is_admin, interview_tokens FROM users WHERE id = ? LIMIT 1', [userId]);
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+
+    const u = rows[0];
+    if (u.is_admin) {
+      return res.json({ success: true, interviewTokens: u.interview_tokens ?? 99 });
+    }
+
+    const [updateResult] = await pool.query(
+      'UPDATE users SET interview_tokens = interview_tokens - 1, last_active = NOW() WHERE id = ? AND COALESCE(interview_tokens, 0) > 0',
+      [userId]
+    );
+
+    if (updateResult.affectedRows === 0) {
+      return res.status(402).json({
+        success: false,
+        interviewTokens: 0,
+        message: 'Saldo kredit simulasi wawancara Anda sudah habis.'
+      });
+    }
+
+    const [updated] = await pool.query('SELECT interview_tokens FROM users WHERE id = ? LIMIT 1', [userId]);
+    res.json({
+      success: true,
+      interviewTokens: updated[0]?.interview_tokens ?? 0
+    });
+  } catch (err) {
+    console.error('[Deduct Token Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memproses saldo kredit wawancara.' });
+  }
+});
+
+app.post('/api/admin/interview-tokens/topup', requireAdmin, async (req, res) => {
+  try {
+    const { userId, amount } = req.body || {};
+    const parsedAmount = parseInt(amount, 10);
+    if (!userId || isNaN(parsedAmount) || parsedAmount <= 0 || parsedAmount > 500) {
+      return res.status(400).json({ success: false, message: 'userId dan jumlah token valid (1-500) diperlukan.' });
+    }
+
+    const [updateResult] = await pool.query(
+      'UPDATE users SET interview_tokens = COALESCE(interview_tokens, 0) + ?, last_active = NOW() WHERE id = ?',
+      [parsedAmount, userId]
+    );
+    if (updateResult.affectedRows === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+
+    const [rows] = await pool.query('SELECT interview_tokens FROM users WHERE id = ? LIMIT 1', [userId]);
+    res.json({
+      success: true,
+      interviewTokens: rows[0]?.interview_tokens ?? parsedAmount
+    });
+  } catch (err) {
+    console.error('[TopUp Token Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal menambah saldo kredit wawancara.' });
+  }
+});
 
 // ----------------------------------------------------------------------------
 // 9. CHANGE PASSWORD (FROM PROFILE TAB)
@@ -2348,7 +2606,21 @@ function getAiConfig() {
 // AI INTERVIEW DYNAMIC CONVERSATION & EVALUATION (OPENAI / SUMOPOD / GEMINI)
 // ----------------------------------------------------------------------------
 
-app.post('/api/interview/generate-followup', async (req, res) => {
+function safeParseAiJson(rawText) {
+  if (!rawText) return null;
+  const cleaned = String(rawText).replace(/```json/gi, '').replace(/```/g, '').trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch (_) {
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (match) {
+      try { return JSON.parse(match[0]); } catch (__) {}
+    }
+    return null;
+  }
+}
+
+app.post('/api/interview/generate-followup', interviewChatLimiter, async (req, res) => {
   try {
     const { 
       targetRole = 'operator', 
@@ -2356,53 +2628,80 @@ app.post('/api/interview/generate-followup', async (req, res) => {
       userAnswer = '', 
       questionIndex = 1,
       baseQuestionText = '',
-      conversationHistory = [] // Array of { role: 'user' | 'assistant', content: string }
-    } = req.body;
+      conversationHistory = [], // Array of { role: 'user' | 'assistant', content: string }
+      candidateProfile = {},
+      maxTurns = 10
+    } = req.body || {};
+
+    const cleanAnswer = String(userAnswer || '').trim().slice(0, 2000);
+    const wordCount = cleanAnswer.split(/\s+/).filter(Boolean).length;
+    const candidateName = String(candidateProfile?.name || '').trim();
+    const firstName = candidateName ? candidateName.split(/\s+/)[0] : '';
+    const candidateSchool = String(candidateProfile?.school || '').trim();
+    const candidateMajor = String(candidateProfile?.major || '').trim();
+    const targetCompany = String(candidateProfile?.targetCompany || '').trim();
 
     const aiConfig = getAiConfig();
     const geminiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+    const geminiModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+
+    const profileContext = [
+      candidateName ? `Nama Kandidat: ${candidateName}` : null,
+      candidateSchool ? `Asal Sekolah: ${candidateSchool}` : null,
+      candidateMajor ? `Jurusan: ${candidateMajor}` : null,
+      targetCompany ? `Target Perusahaan: ${targetCompany}` : null
+    ].filter(Boolean).join(' | ') || 'Lulusan SMK';
+
+    const systemPrompt = `Anda adalah ${interviewerPersona}, pewawancara HRD/User pabrik manufaktur Indonesia yang sedang melakukan wawancara kerja langsung (voice call) dengan seorang pelamar lulusan SMK.
+Posisi yang dilamar: ${String(targetRole).toUpperCase()}.
+Profil Kandidat: ${profileContext}.
+Giliran percakapan ke-${questionIndex} dari maksimal ${maxTurns} giliran.
+Topik panduan untuk giliran ini: "${baseQuestionText || 'Kesiapan dan kompetensi kerja'}".
+
+GAYA BICARA & KUALITAS WAWANCARA SUNGGUHAN:
+1. Berbicaralah dalam Bahasa Indonesia lisan yang 100% natural, hangat, tenang, sopan, dan profesional layaknya HRD pabrik Indonesia saat berdialog tatap muka atau telepon (gunakan "Anda", bukan "kamu" kecuali sapaan hangat; boleh sesekali menyebut nama depan kandidat "${firstName || 'Anda'}" secara alami, jangan di setiap kalimat).
+2. DILARANG memakai simbol markdown (*, **, #, bullet, numbering), tanda kurung panggung, atau emoji karena teks ini akan langsung dibacakan oleh suara AI (Text-to-Speech).
+3. DILARANG memulai respons dengan kata klise berulang seperti "Oh begitu ya", "Wah", "Menarik sekali" di setiap giliran. Berikan reaksi yang spesifik menyebut detail nyata yang baru saja diucapkan pelamar.
+4. ATURAN PROBING & ALUR PERCAKAPAN:
+   - Jika jawaban pelamar masih terlalu singkat (< 12 kata), mengambang, atau belum menjawab inti pertanyaan sebelumnya (dan giliran < ${maxTurns}), GALI LEBIH DALAM dengan ramah (set "isProbing": true) agar pelamar menceritakan contoh konkret (situasi, alat, tindakan, atau hasil saat PKL/sekolah).
+   - Jika kandidat malah bertanya balik atau meminta mengulang/menjelaskan pertanyaan, jawablah pertanyaan kandidat secara realistis dan ramah sebagai HRD pabrik, lalu arahkan kembali percakapan.
+   - Jika jawaban pelamar sudah cukup jelas dan relevan, berikan apresiasi atau komentar singkat yang nyambung dengan detail jawabannya, lalu ajukan 1 pertanyaan berikutnya sesuai topik panduan ("${baseQuestionText || 'Kompetensi kerja'}") dengan bahasa lisan yang mengalir alami.
+   - DILARANG KERAS mengulang pertanyaan atau topik yang sudah ditanyakan pada riwayat percakapan sebelumnya.
+5. Jika giliran >= ${maxTurns} dan poin-poin utama sudah cukup tervalidasi, set "shouldWrapUp": true dengan kalimat penutup yang alami dan sopan.
+6. Panjang "fullSpoken": maksimal 2-3 kalimat padat dan enak didengar (sekitar 25-55 kata).
+
+Kembalikan HANYA objek JSON valid tanpa markdown:
+{
+  "acknowledgement": "Tanggapan lisan 1 kalimat yang merespons langsung isi jawaban kandidat",
+  "nextQuestion": "Pertanyaan lanjutan/probing/penutup 1-2 kalimat tanpa simbol markdown",
+  "fullSpoken": "Gabungan alami acknowledgement + nextQuestion siap dibacakan suara",
+  "isProbing": false,
+  "shouldWrapUp": false
+}`;
+
+    // Build clean history without duplicating the latest userAnswer
+    const historySlice = Array.isArray(conversationHistory) ? conversationHistory.slice(-16) : [];
+    const cleanedHistory = [];
+    for (const msg of historySlice) {
+      if (msg && msg.role && msg.content) {
+        cleanedHistory.push({
+          role: msg.role === 'assistant' ? 'assistant' : 'user',
+          content: String(msg.content).trim().slice(0, 1500)
+        });
+      }
+    }
+    const lastTurn = cleanedHistory[cleanedHistory.length - 1];
+    const hasLatestAnswerInHistory = lastTurn && lastTurn.role === 'user' && lastTurn.content === cleanAnswer;
+    const messages = [{ role: 'system', content: systemPrompt }, ...cleanedHistory];
+    if (!hasLatestAnswerInHistory) {
+      messages.push({
+        role: 'user',
+        content: cleanAnswer || 'Selamat pagi, saya siap mengikuti wawancara.'
+      });
+    }
 
     // 1. Prioritize OpenAI / Sumopod
     if (aiConfig.apiKey) {
-      const systemPrompt = `Anda adalah pewawancara HRD industri manufaktur profesional bernama "${interviewerPersona}".
-Posisi yang dilamar: ${targetRole.toUpperCase()} di pabrik manufaktur.
-Tahap wawancara saat ini: Giliran pertanyaan ke-${questionIndex}.
-Target topik pertanyaan giliran ini: "${baseQuestionText || 'Kesiapan dan kompetensi kerja'}".
-
-ATURAN KOMUNIKASI WAWANCARA (SANGAT PENTING):
-1. DILARANG KERAS selalu memulai dengan kata klise repetitif seperti "Oh begitu ya", "Wah", atau ungkapan template yang sama terus-menerus.
-2. Buka tanggapan secara kontekstual dan dinamis sesuai inti jawaban kandidat, misalnya:
-   - Mengaitkan pengalaman: "Bagus, pengalaman di bagian perakitan itu sangat relevan dengan kebutuhan kami."
-   - Mengonfirmasi pemahaman: "Paham, jadi kamu sudah terbiasa dengan ritme target harian ya."
-   - Mengapresiasi sikap: "Menarik sekali cara kamu berinisiatif mengatasi kendala tersebut."
-   - Mengaitkan ke topik: "Oke baik, terkait komitmen kerja shift malam yang kamu sebutkan tadi..."
-   - Menggarisbawahi poin: "Tepat sekali, ketelitian dan keselamatan kerja memang harga mati di pabrik kita."
-3. PENTING - HINDARI REPETISI:
-   DILARANG KERAS menanyakan pertanyaan yang sama atau topik yang sama dengan yang sudah pernah ditanyakan di dalam riwayat percakapan sebelumnya.
-   Gunakan target topik giliran ini ("${baseQuestionText || 'Kompetensi kerja'}") sebagai panduan utama menyusun pertanyaan berikutnya agar alur wawancara mengalir maju ke topik baru.
-4. Format lisan: Total 2 kalimat (30-45 kata). Kalimat pertama tanggapan kontekstual, kalimat kedua pertanyaan lanjutan yang mendalam.
-
-Kembalikan HANYA format JSON valid tanpa tanda kutip markdown:
-{
-  "acknowledgement": "Tanggapan verbal alami bervariasi langsung merujuk jawaban kandidat (10-15 kata)",
-  "nextQuestion": "Pertanyaan lanjutan yang mengalir sesuai target topik giliran ini (15-25 kata)",
-  "fullSpoken": "Gabungan tanggapan dan pertanyaan lanjutan untuk diucapkan langsung"
-}`;
-
-      // Build multi-turn messages array
-      const messages = [{ role: 'system', content: systemPrompt }];
-      if (Array.isArray(conversationHistory) && conversationHistory.length > 0) {
-        conversationHistory.slice(-8).forEach(msg => {
-          if (msg && msg.role && msg.content) {
-            messages.push({ role: msg.role === 'assistant' ? 'assistant' : 'user', content: String(msg.content) });
-          }
-        });
-      }
-      messages.push({ 
-        role: 'user', 
-        content: `Jawaban kandidat pada giliran ke-${questionIndex}: "${userAnswer || 'Saya siap dan sangat termotivasi.'}"` 
-      });
-
       try {
         const aiRes = await fetch(`${aiConfig.baseUrl}/chat/completions`, {
           method: 'POST',
@@ -2413,137 +2712,159 @@ Kembalikan HANYA format JSON valid tanpa tanda kutip markdown:
           body: JSON.stringify({
             model: aiConfig.model,
             messages,
-            temperature: 0.75,
-            max_tokens: 200
-          })
+            temperature: 0.72,
+            max_tokens: 300
+          }),
+          signal: AbortSignal.timeout(15000)
         });
 
         if (aiRes.ok) {
           const aiData = await aiRes.json();
           const rawContent = aiData?.choices?.[0]?.message?.content || '';
-          const cleanJsonStr = rawContent.replace(/```json/g, '').replace(/```/g, '').trim();
-          const parsed = JSON.parse(cleanJsonStr);
-          if (parsed.fullSpoken || parsed.nextQuestion) {
+          const parsed = safeParseAiJson(rawContent);
+          if (parsed && (parsed.fullSpoken || parsed.nextQuestion)) {
+            const ack = sanitizeTextForTTS(parsed.acknowledgement || 'Baik, terima kasih atas penjelasannya.');
+            const nextQ = sanitizeTextForTTS(parsed.nextQuestion || baseQuestionText || 'Bisa ceritakan lebih lanjut kesiapan kerja Anda?');
+            const fullSpoken = sanitizeTextForTTS(parsed.fullSpoken || `${ack} ${nextQ}`);
             return res.json({
               success: true,
               isAiGenerated: true,
               provider: aiConfig.provider,
               model: aiConfig.model,
-              acknowledgement: parsed.acknowledgement || 'Baik, terima kasih atas penjelasannya.',
-              nextQuestion: parsed.nextQuestion || 'Bisa jelaskan lebih lanjut mengenai kesiapan kerja Anda?',
-              fullSpoken: parsed.fullSpoken || `${parsed.acknowledgement} ${parsed.nextQuestion}`
+              acknowledgement: ack,
+              nextQuestion: nextQ,
+              fullSpoken,
+              isProbing: Boolean(parsed.isProbing),
+              shouldWrapUp: Boolean(parsed.shouldWrapUp)
             });
           }
         } else {
           const errText = await aiRes.text();
-          console.warn(`[${aiConfig.provider} API Error]`, aiRes.status, errText);
+          console.warn(`[${aiConfig.provider} API Error]`, aiRes.status, errText.slice(0, 200));
         }
       } catch (err) {
         console.warn(`[${aiConfig.provider} Call Exception]`, err.message);
       }
     }
 
-    // 2. Direct Gemini Fallback
+    // 2. Direct Gemini Fallback (with full conversation context)
     if (geminiKey) {
-      const systemPrompt = `Anda adalah pewawancara AI profesional: "${interviewerPersona}".
-Target posisi yang dilamar: "${targetRole.toUpperCase()} (Pabrik / Manufaktur Industri)".
-Tahap pertanyaan ke-${questionIndex}.
-Target topik giliran ini: "${baseQuestionText || 'Kompetensi dan kesiapan kerja'}".
-Kandidat baru saja menjawab: "${userAnswer}".
-
-Tugas Anda sebagai HRD pabrik profesional:
-1. Berikan tanggapan verbal alami singkat (1 kalimat) yang langsung merespons apa yang diceritakan kandidat tanpa kata klise repetitif.
-2. Sambungkan dengan pertanyaan lanjutan berikutnya yang berfokus pada target topik: "${baseQuestionText || 'Kompetensi kerja'}" dan DILARANG KERAS menanyakan pertanyaan yang sama dengan sebelumnya.
-3. Total panjang ucapan 35-50 kata.
-
-Kembalikan respon HANYA dalam format JSON murni tanpa markdown:
-{
-  "acknowledgement": "Tanggapan singkat terhadap jawaban kandidat",
-  "nextQuestion": "Pertanyaan lanjutan yang tersambung",
-  "fullSpoken": "Gabungan tanggapan dan pertanyaan lanjutan untuk dibacakan suara"
-}`;
-
       try {
+        const transcriptLines = cleanedHistory
+          .map(m => `${m.role === 'assistant' ? interviewerPersona : (firstName || 'Kandidat')}: ${m.content}`)
+          .join('\n');
+        const fullPrompt = `${systemPrompt}\n\nRIWAYAT PERCAKAPAN SEJAUH INI:\n${transcriptLines}${hasLatestAnswerInHistory ? '' : `\n${firstName || 'Kandidat'}: ${cleanAnswer}`}`;
+
         const geminiRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${geminiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: systemPrompt }] }],
-              generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
-            })
+              contents: [{ parts: [{ text: fullPrompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.72, maxOutputTokens: 400 }
+            }),
+            signal: AbortSignal.timeout(15000)
           }
         );
 
         if (geminiRes.ok) {
           const gData = await geminiRes.json();
           const rawText = gData?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (rawText) {
-            const parsed = JSON.parse(rawText);
+          const parsed = safeParseAiJson(rawText);
+          if (parsed && (parsed.fullSpoken || parsed.nextQuestion)) {
+            const ack = sanitizeTextForTTS(parsed.acknowledgement || 'Baik, terima kasih atas jawaban Anda.');
+            const nextQ = sanitizeTextForTTS(parsed.nextQuestion || baseQuestionText || 'Mari kita lanjutkan ke topik berikutnya.');
+            const fullSpoken = sanitizeTextForTTS(parsed.fullSpoken || `${ack} ${nextQ}`);
             return res.json({
               success: true,
               isAiGenerated: true,
               provider: 'gemini',
-              acknowledgement: parsed.acknowledgement || 'Terima kasih atas jawaban Anda.',
-              nextQuestion: parsed.nextQuestion || 'Mari kita lanjutkan ke pertanyaan berikutnya.',
-              fullSpoken: parsed.fullSpoken || `${parsed.acknowledgement} ${parsed.nextQuestion}`
+              model: geminiModel,
+              acknowledgement: ack,
+              nextQuestion: nextQ,
+              fullSpoken,
+              isProbing: Boolean(parsed.isProbing),
+              shouldWrapUp: Boolean(parsed.shouldWrapUp)
             });
           }
+        } else {
+          console.warn('[Gemini FollowUp Error]', geminiRes.status);
         }
       } catch (geminiErr) {
-        console.warn('[Gemini Fallback Error]', geminiErr);
+        console.warn('[Gemini Fallback Error]', geminiErr.message);
       }
     }
 
-    // 3. Fallback Heuristik
+    // 3. Fallback Heuristik yang Kontekstual (menggunakan baseQuestionText & probing jika terlalu singkat)
+    if (wordCount > 0 && wordCount < 8 && questionIndex < maxTurns) {
+      const probingAck = 'Baik, saya tangkap poin awalnya.';
+      const probingQ = 'Boleh diceritakan lebih detail contoh nyata saat PKL atau praktik di bengkel sekolah terkait hal tersebut?';
+      return res.json({
+        success: true,
+        isAiGenerated: false,
+        provider: 'heuristic',
+        acknowledgement: probingAck,
+        nextQuestion: probingQ,
+        fullSpoken: `${probingAck} ${probingQ}`,
+        isProbing: true,
+        shouldWrapUp: false
+      });
+    }
+
     const fallbackAck = [
-      'Bagus sekali, saya mencatat poin penting dari jawaban Anda.',
-      'Menarik, pengalaman yang Anda ceritakan sangat relevan dengan kebutuhan kami.',
-      'Baik, terima kasih atas penjelasan yang cukup jelas.',
-      'Penjelasan Anda menunjukkan kesiapan mental kerja yang baik.'
+      'Baik, saya mencatat poin penting dari penjelasan Anda barusan.',
+      'Terima kasih, pengalaman yang Anda ceritakan cukup relevan dengan kebutuhan tim kami.',
+      'Paham, komitmen kerja seperti itu memang sangat penting di lingkungan industri.',
+      'Oke baik, penjelasan Anda cukup jelas dan runtut.'
     ][(questionIndex - 1) % 4];
+    const nextTopicQ = baseQuestionText || 'Bagaimana cara Anda menjaga ketelitian dan keselamatan kerja saat menghadapi target produksi yang padat?';
 
     res.json({
       success: true,
       isAiGenerated: false,
       provider: 'heuristic',
       acknowledgement: fallbackAck,
-      nextQuestion: 'Bisa Anda ceritakan bagaimana Anda menangani situasi kerja di bawah tekanan atau target shift yang padat?',
-      fullSpoken: `${fallbackAck} Bisa Anda ceritakan bagaimana Anda menangani situasi kerja di bawah tekanan atau target shift yang padat?`
+      nextQuestion: nextTopicQ,
+      fullSpoken: `${fallbackAck} ${nextTopicQ}`,
+      isProbing: false,
+      shouldWrapUp: questionIndex >= maxTurns
     });
 
   } catch (err) {
     console.error('[Generate FollowUp Error]', err);
-    res.status(500).json({ success: false, message: 'Gagal memproses AI interview: ' + err.message });
+    res.status(500).json({ success: false, message: 'Gagal memproses respons pewawancara AI.' });
   }
 });
 
 // ----------------------------------------------------------------------------
 // AI INTERVIEW COMPREHENSIVE SCORECARD EVALUATION ENDPOINT
 // ----------------------------------------------------------------------------
-app.post('/api/interview/evaluate-session', async (req, res) => {
+app.post('/api/interview/evaluate-session', interviewChatLimiter, async (req, res) => {
   try {
     const {
       candidateName = 'Kandidat',
       targetRole = 'operator',
       interviewerPersona = 'Bapak Hendra',
       transcript = [] // Array of { speaker: string, text: string, role?: string }
-    } = req.body;
+    } = req.body || {};
 
     const aiConfig = getAiConfig();
+    const geminiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
+    const geminiModel = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const limitedTranscript = Array.isArray(transcript) ? transcript.slice(-40) : [];
 
     // 1. Rigorous Candidate Response Verification
-    const candidateTurns = Array.isArray(transcript)
-      ? transcript.filter(t => 
-          t.role === 'user' ||
-          (t.speaker && (
-            t.speaker === candidateName || 
-            t.speaker.toLowerCase().includes('anda') || 
-            t.speaker.toLowerCase().includes('kandidat')
-          ))
-        )
-      : [];
+    const candidateTurns = limitedTranscript.filter(t => 
+      t && (
+        t.role === 'user' ||
+        (t.speaker && (
+          t.speaker === candidateName || 
+          t.speaker.toLowerCase().includes('anda') || 
+          t.speaker.toLowerCase().includes('kandidat')
+        ))
+      )
+    );
 
     const candidateWordCount = candidateTurns
       .map(t => t.text || '')
@@ -2596,13 +2917,44 @@ app.post('/api/interview/evaluate-session', async (req, res) => {
       });
     }
 
-    // Format full dialogue transcript
-    const transcriptFormatted = Array.isArray(transcript) 
-      ? transcript.map(t => `${t.speaker}: ${t.text}`).join('\n')
-      : String(transcript);
+    // Helper normalisasi skor evaluasi 4 pilar
+    const finalizeEvaluation = (parsed) => {
+      const rel = Math.max(0, Math.min(100, Number(parsed.relevanceScore) || 50));
+      const art = Math.max(0, Math.min(100, Number(parsed.articulationScore) || 50));
+      const eti = Math.max(0, Math.min(100, Number(parsed.etiquetteScore) || 50));
+      const fit = Math.max(0, Math.min(100, Number(parsed.jobFitScore) || 50));
+      const weighted = Math.round((rel * 0.35) + (art * 0.20) + (eti * 0.20) + (fit * 0.25));
 
-    if (aiConfig.apiKey && transcriptFormatted.length > 20) {
-      const evalPrompt = `Anda adalah Tim Asesor Rekrutmen & Asesmen HRD Industri Manufaktur untuk posisi "${targetRole.toUpperCase()}".
+      let finalTotal = Number(parsed.totalAcceptanceProbability);
+      if (isNaN(finalTotal) || finalTotal < weighted - 8 || finalTotal > weighted + 8) {
+        finalTotal = weighted;
+      }
+
+      if (candidateTurns.length <= 1) {
+        finalTotal = Math.min(35, finalTotal);
+      } else if (candidateTurns.length === 2) {
+        finalTotal = Math.min(48, finalTotal);
+      }
+
+      return {
+        totalAcceptanceProbability: finalTotal,
+        relevanceScore: rel,
+        articulationScore: art,
+        etiquetteScore: eti,
+        jobFitScore: fit,
+        summary: parsed.summary || 'Sesi wawancara selesai.',
+        strengths: Array.isArray(parsed.strengths) && parsed.strengths.length > 0 ? parsed.strengths : ['Aktif merespons pertanyaan HRD'],
+        weaknesses: Array.isArray(parsed.weaknesses) && parsed.weaknesses.length > 0 ? parsed.weaknesses : ['Perlu memperkaya contoh konkret pengalaman PKL/praktik'],
+        actionableFeedback: parsed.actionableFeedback || 'Latihlah artikulasi dan jelaskan pengalaman dengan metode STAR (Situasi, Tugas, Aksi, Hasil).'
+      };
+    };
+
+    // Format full dialogue transcript
+    const transcriptFormatted = limitedTranscript
+      .map(t => `${t.speaker}: ${String(t.text || '').slice(0, 1000)}`)
+      .join('\n');
+
+    const evalPrompt = `Anda adalah Tim Asesor Rekrutmen & Asesmen HRD Industri Manufaktur untuk posisi "${String(targetRole).toUpperCase()}".
 Berikut adalah transkrip rekaman percakapan suara wawancara antara HRD (${interviewerPersona}) dengan kandidat (${candidateName}):
 
 --- TRANSKRIP LENGKAP ---
@@ -2638,6 +2990,8 @@ Kembalikan HANYA format JSON valid tanpa tanda kutip markdown dan tanpa teks lai
   "actionableFeedback": "<Saran konkret langkah demi langkah agar kandidat dapat lolos wawancara nyata di pabrik>"
 }`;
 
+    // 1. OpenAI / Sumopod Evaluator
+    if (aiConfig.apiKey && transcriptFormatted.length > 20) {
       try {
         const evalRes = await fetch(`${aiConfig.baseUrl}/chat/completions`, {
           method: 'POST',
@@ -2649,50 +3003,56 @@ Kembalikan HANYA format JSON valid tanpa tanda kutip markdown dan tanpa teks lai
             model: aiConfig.model,
             messages: [{ role: 'system', content: evalPrompt }],
             temperature: 0.3,
-            max_tokens: 600
-          })
+            max_tokens: 700
+          }),
+          signal: AbortSignal.timeout(18000)
         });
 
         if (evalRes.ok) {
           const evalData = await evalRes.json();
-          const raw = evalData?.choices?.[0]?.message?.content || '';
-          const cleaned = raw.replace(/```json/g, '').replace(/```/g, '').trim();
-          const parsed = JSON.parse(cleaned);
-
-          // Mathematically harmonize totalAcceptanceProbability with the 4 pillars
-          const rel = Math.max(0, Math.min(100, Number(parsed.relevanceScore) || 50));
-          const art = Math.max(0, Math.min(100, Number(parsed.articulationScore) || 50));
-          const eti = Math.max(0, Math.min(100, Number(parsed.etiquetteScore) || 50));
-          const fit = Math.max(0, Math.min(100, Number(parsed.jobFitScore) || 50));
-          const weighted = Math.round((rel * 0.35) + (art * 0.20) + (eti * 0.20) + (fit * 0.25));
-
-          let finalTotal = Number(parsed.totalAcceptanceProbability);
-          // If total score deviates abnormally from the weighted pillars, harmonize it
-          if (isNaN(finalTotal) || finalTotal < weighted - 8 || finalTotal > weighted + 8) {
-            finalTotal = weighted;
+          const parsed = safeParseAiJson(evalData?.choices?.[0]?.message?.content || '');
+          if (parsed) {
+            return res.json({
+              success: true,
+              isAiEvaluated: true,
+              evaluation: finalizeEvaluation(parsed)
+            });
           }
-
-          // Safe guards for very early exits
-          if (candidateTurns.length <= 1) {
-            finalTotal = Math.min(35, finalTotal);
-          } else if (candidateTurns.length === 2) {
-            finalTotal = Math.min(48, finalTotal);
-          }
-
-          parsed.totalAcceptanceProbability = finalTotal;
-          parsed.relevanceScore = rel;
-          parsed.articulationScore = art;
-          parsed.etiquetteScore = eti;
-          parsed.jobFitScore = fit;
-
-          return res.json({
-            success: true,
-            isAiEvaluated: true,
-            evaluation: parsed
-          });
         }
       } catch (err) {
-        console.warn('[Evaluate Session Exception]', err.message);
+        console.warn('[Evaluate Session OpenAI/Sumopod Exception]', err.message);
+      }
+    }
+
+    // 2. Gemini Evaluator Fallback
+    if (geminiKey && transcriptFormatted.length > 20) {
+      try {
+        const gRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${geminiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: evalPrompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.3, maxOutputTokens: 700 }
+            }),
+            signal: AbortSignal.timeout(18000)
+          }
+        );
+
+        if (gRes.ok) {
+          const gData = await gRes.json();
+          const parsed = safeParseAiJson(gData?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+          if (parsed) {
+            return res.json({
+              success: true,
+              isAiEvaluated: true,
+              evaluation: finalizeEvaluation(parsed)
+            });
+          }
+        }
+      } catch (gErr) {
+        console.warn('[Evaluate Session Gemini Exception]', gErr.message);
       }
     }
 
@@ -2715,236 +3075,159 @@ Kembalikan HANYA format JSON valid tanpa tanda kutip markdown dan tanpa teks lai
     });
   } catch (err) {
     console.error('[Evaluate Error]', err);
-    res.status(500).json({ success: false, message: err.message });
+    res.status(500).json({ success: false, message: 'Gagal menyusun laporan evaluasi wawancara.' });
   }
 });
 
 // ----------------------------------------------------------------------------
-// AI INTERVIEW TTS PROXY — Suara Persona HRD
+// AI INTERVIEW TTS PROXY — Suara Persona HRD Bahasa Indonesia Natural
 // ----------------------------------------------------------------------------
-// Prioritas 1: OpenAI Official TTS (tts-1: onyx untuk pria / nova untuk wanita) via API Key OpenAI
-// Prioritas 2: TikTok TTS (id_001) / Microsoft Edge Neural (id-ID-ArdiNeural) untuk pria
-// Prioritas 3: Google Translate / Microsoft Edge Neural (id-ID-GadisNeural) untuk wanita
-// ----------------------------------------------------------------------------
-app.post('/api/interview/speak', async (req, res) => {
-  try {
-    const { text = '', voice = 'onyx', speed = 0.95 } = req.body;
-    if (!text.trim()) {
-      return res.status(400).json({ success: false, message: 'Text is required.' });
-    }
-
-    const aiConfig = getAiConfig();
-    const isMale = voice === 'onyx' || voice === 'echo' || voice === 'fable' || voice === 'ardi';
-
-    // ── TIER 1: OPENAI OFFICIAL TTS (tts-1: onyx / nova) ──
-    // Menggunakan API Key resmi OpenAI langsung
-    // Pria: onyx (suara pria tegap, tegas, wibawa)
-    // Wanita: nova (suara wanita jernih & ramah)
-    if (aiConfig.hasOfficialTts) {
-      try {
-        const openAiVoice = isMale 
-          ? (voice === 'echo' || voice === 'fable' ? voice : 'onyx') 
-          : (voice === 'shimmer' || voice === 'alloy' ? voice : 'nova');
-
-        const ttsRes = await fetch(`${aiConfig.baseUrl}/audio/speech`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${aiConfig.apiKey}`
-          },
-          body: JSON.stringify({
-            model: 'tts-1',
-            input: text,
-            voice: openAiVoice,
-            speed: speed || (isMale ? 0.92 : 0.96)
-          }),
-          signal: AbortSignal.timeout(12000)
-        });
-
-        if (ttsRes.ok) {
-          const contentType = ttsRes.headers.get('content-type') || 'audio/mpeg';
-          res.setHeader('Content-Type', contentType);
-          res.setHeader('X-TTS-Provider', 'openai-official');
-          res.setHeader('X-TTS-Voice', openAiVoice);
-          const audioBuffer = await ttsRes.arrayBuffer();
-          return res.end(Buffer.from(audioBuffer));
-        } else {
-          const errText = await ttsRes.text();
-          console.warn('[OpenAI TTS Error]', ttsRes.status, errText.slice(0, 150));
-        }
-      } catch (openAiErr) {
-        console.warn('[OpenAI TTS Exception, falling back]', openAiErr.message);
-      }
-    }
-
-    // ── TIER 2: FALLBACK SESUAI GENDER (Pria tetap Pria, Wanita tetap Wanita) ──
-    if (isMale) {
-      // 1. TikTok Indonesian Male (id_001)
-      try {
-        const audioBuffer = await generateTikTokTTS(text, voice);
-        if (audioBuffer && audioBuffer.length > 0) {
-          res.setHeader('Content-Type', 'audio/mpeg');
-          res.setHeader('X-TTS-Provider', 'tiktok-male');
-          res.setHeader('X-TTS-Voice', 'id_001');
-          return res.end(audioBuffer);
-        }
-      } catch (tiktokErr) {
-        console.warn('[TikTok Male Error]', tiktokErr.message);
-      }
-
-      // 2. Microsoft Edge Neural Male (id-ID-ArdiNeural)
-      try {
-        const audioBuffer = await generateEdgeTTS(text, 'onyx');
-        if (audioBuffer && audioBuffer.length > 0) {
-          res.setHeader('Content-Type', 'audio/mpeg');
-          res.setHeader('X-TTS-Provider', 'microsoft-edge-male');
-          res.setHeader('X-TTS-Voice', 'id-ID-ArdiNeural');
-          return res.end(audioBuffer);
-        }
-      } catch (edgeErr) {
-        console.warn('[Edge Male Error]', edgeErr.message);
-      }
-    } else {
-      // 1. Google Indonesian Female (id)
-      try {
-        const audioBuffer = await generateGoogleTTS(text);
-        if (audioBuffer && audioBuffer.length > 0) {
-          res.setHeader('Content-Type', 'audio/mpeg');
-          res.setHeader('X-TTS-Provider', 'google-female');
-          res.setHeader('X-TTS-Voice', 'id-female');
-          return res.end(audioBuffer);
-        }
-      } catch (gErr) {
-        console.warn('[Google Female Error]', gErr.message);
-      }
-
-      // 2. Microsoft Edge Neural Female (id-ID-GadisNeural)
-      try {
-        const audioBuffer = await generateEdgeTTS(text, 'nova');
-        if (audioBuffer && audioBuffer.length > 0) {
-          res.setHeader('Content-Type', 'audio/mpeg');
-          res.setHeader('X-TTS-Provider', 'microsoft-edge-female');
-          res.setHeader('X-TTS-Voice', 'id-ID-GadisNeural');
-          return res.end(audioBuffer);
-        }
-      } catch (edgeErr) {
-        console.warn('[Edge Female Error]', edgeErr.message);
-      }
-    }
-
-    // ── TIER 3: Client Web Speech API Fallback ──
-    res.status(503).json({ success: false, message: 'TTS service unavailable. Use Web Speech API fallback.' });
-
-  } catch (err) {
-    console.error('[TTS Proxy Error]', err);
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-// GET for easy browser testing: /api/interview/speak-test?voice=onyx&text=Halo+Pak+Hendra
-app.get('/api/interview/speak-test', async (req, res) => {
-  const voice = String(req.query.voice || 'onyx');
-  const text = String(req.query.text || 'Selamat pagi, saya Bapak Hendra dari divisi HRD. Senang bertemu dengan Anda hari ini.');
-  const isMale = voice === 'onyx' || voice === 'echo' || voice === 'fable';
-
+async function synthesizeInterviewSpeech(text, voice, speed) {
   const aiConfig = getAiConfig();
+  const isMale = voice === 'onyx' || voice === 'echo' || voice === 'fable' || voice === 'ardi';
+  const preferOpenAi = String(process.env.TTS_PROVIDER || '').toLowerCase() === 'openai';
   const errors = [];
 
-  // 1. Try OpenAI Official TTS first if available
-  if (aiConfig.hasOfficialTts) {
+  const tryOpenAi = async () => {
+    if (!aiConfig.hasOfficialTts) return null;
     try {
-      const openAiVoice = voice || (isMale ? 'onyx' : 'nova');
-      const ttsRes = await fetch(`${aiConfig.baseUrl}/audio/speech`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${aiConfig.apiKey}`
-        },
-        body: JSON.stringify({
-          model: 'tts-1',
-          input: text,
-          voice: openAiVoice,
-          speed: 0.95
-        }),
-        signal: AbortSignal.timeout(10000)
-      });
-      if (ttsRes.ok) {
-        res.setHeader('Content-Type', ttsRes.headers.get('content-type') || 'audio/mpeg');
-        res.setHeader('X-TTS-Provider', 'openai-official');
-        res.setHeader('X-TTS-Voice', openAiVoice);
-        const buf = await ttsRes.arrayBuffer();
-        return res.end(Buffer.from(buf));
-      }
-      errors.push(`OpenAI TTS: HTTP ${ttsRes.status} ${(await ttsRes.text()).slice(0, 100)}`);
+      const result = await generateOpenAITTS(text, voice, speed, aiConfig);
+      return {
+        buffer: result.buffer,
+        contentType: result.contentType,
+        provider: `openai-${result.model}`,
+        voice: result.voice
+      };
     } catch (e) {
-      errors.push(`OpenAI TTS: ${e.message}`);
+      errors.push(`OpenAI: ${e.message}`);
+      console.warn('[OpenAI TTS Fallback]', e.message);
+      return null;
     }
+  };
+
+  const tryEdge = async () => {
+    try {
+      const profile = EDGE_TTS_VOICE_PROFILES[voice] || (isMale ? EDGE_TTS_VOICE_PROFILES.onyx : EDGE_TTS_VOICE_PROFILES.nova);
+      const audioBuffer = await generateEdgeTTS(text, voice);
+      if (audioBuffer && audioBuffer.length > 0) {
+        return {
+          buffer: audioBuffer,
+          contentType: 'audio/mpeg',
+          provider: isMale ? 'microsoft-edge-male' : 'microsoft-edge-female',
+          voice: profile.voice
+        };
+      }
+    } catch (e) {
+      errors.push(`Edge: ${e.message}`);
+      console.warn('[Edge TTS Fallback]', e.message);
+    }
+    return null;
+  };
+
+  // Urutan prioritas default: Microsoft Edge Neural Indonesia (paling natural beraksen Indonesia) -> OpenAI gpt-4o-mini-tts/tts-1 -> TikTok/Google
+  if (preferOpenAi) {
+    const oai = await tryOpenAi();
+    if (oai) return { result: oai, errors };
+    const edge = await tryEdge();
+    if (edge) return { result: edge, errors };
+  } else {
+    const edge = await tryEdge();
+    if (edge) return { result: edge, errors };
+    const oai = await tryOpenAi();
+    if (oai) return { result: oai, errors };
   }
 
-  // 2. Try TikTok for male
+  // Fallback Tier 3: Gender-matched Indonesian voice
   if (isMale) {
     try {
       const audioBuffer = await generateTikTokTTS(text, voice);
       if (audioBuffer && audioBuffer.length > 0) {
-        res.setHeader('Content-Type', 'audio/mpeg');
-        res.setHeader('X-TTS-Provider', 'tiktok-male');
-        res.setHeader('X-TTS-Voice', 'id_001');
-        return res.end(audioBuffer);
+        return { result: { buffer: audioBuffer, contentType: 'audio/mpeg', provider: 'tiktok-male', voice: 'id_001' }, errors };
       }
-    } catch (e) {
-      errors.push(`TikTok: ${e.message}`);
-    }
+    } catch (e) { errors.push(`TikTok: ${e.message}`); }
+
+    try {
+      const audioBuffer = await generateGoogleTTS(text);
+      if (audioBuffer && audioBuffer.length > 0) {
+        return { result: { buffer: audioBuffer, contentType: 'audio/mpeg', provider: 'google-id', voice: 'id' }, errors };
+      }
+    } catch (e) { errors.push(`Google: ${e.message}`); }
   } else {
     try {
       const audioBuffer = await generateGoogleTTS(text);
       if (audioBuffer && audioBuffer.length > 0) {
-        res.setHeader('Content-Type', 'audio/mpeg');
-        res.setHeader('X-TTS-Provider', 'google-female');
-        return res.end(audioBuffer);
+        return { result: { buffer: audioBuffer, contentType: 'audio/mpeg', provider: 'google-female', voice: 'id-female' }, errors };
       }
-    } catch (e) {
-      errors.push(`Google: ${e.message}`);
-    }
+    } catch (e) { errors.push(`Google: ${e.message}`); }
+
+    try {
+      const audioBuffer = await generateTikTokTTS(text, voice);
+      if (audioBuffer && audioBuffer.length > 0) {
+        return { result: { buffer: audioBuffer, contentType: 'audio/mpeg', provider: 'tiktok-female', voice: 'id_002' }, errors };
+      }
+    } catch (e) { errors.push(`TikTok: ${e.message}`); }
   }
 
-  // 3. Try Edge TTS
+  return { result: null, errors };
+}
+
+app.post('/api/interview/speak', interviewTtsLimiter, async (req, res) => {
   try {
-    const audioBuffer = await generateEdgeTTS(text, voice);
-    if (audioBuffer && audioBuffer.length > 0) {
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('X-TTS-Provider', 'microsoft-edge');
-      return res.end(audioBuffer);
+    const { text = '', voice = 'onyx', speed = 0.95 } = req.body || {};
+    const cleanText = sanitizeTextForTTS(text).slice(0, 1000);
+    if (!cleanText) {
+      return res.status(400).json({ success: false, message: 'Teks suara wajib diisi.' });
     }
-  } catch (e) {
-    errors.push(`Edge: ${e.message}`);
-  }
 
-  // 4. Final cross-fallback
+    const { result } = await synthesizeInterviewSpeech(cleanText, voice, speed);
+    if (result) {
+      res.setHeader('Content-Type', result.contentType);
+      res.setHeader('X-TTS-Provider', result.provider);
+      res.setHeader('X-TTS-Voice', result.voice);
+      return res.end(result.buffer);
+    }
+
+    // Client Web Speech API Fallback
+    res.status(503).json({ success: false, message: 'TTS service unavailable. Use Web Speech API fallback.' });
+  } catch (err) {
+    console.error('[TTS Proxy Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memproses audio suara wawancara.' });
+  }
+});
+
+// GET for admin diagnostic testing: /api/interview/speak-test?voice=onyx&text=Halo+Pak+Hendra
+app.get('/api/interview/speak-test', requireAdmin, async (req, res) => {
   try {
-    const audioBuffer = isMale ? await generateGoogleTTS(text) : await generateTikTokTTS(text, voice);
-    if (audioBuffer && audioBuffer.length > 0) {
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('X-TTS-Provider', 'fallback');
-      return res.end(audioBuffer);
-    }
-  } catch (e) {
-    errors.push(`FinalFallback: ${e.message}`);
-  }
+    const voice = String(req.query.voice || 'onyx');
+    const text = sanitizeTextForTTS(String(req.query.text || 'Selamat pagi, saya Bapak Hendra dari divisi HRD. Senang bertemu dengan Anda hari ini.')).slice(0, 1000);
+    const aiConfig = getAiConfig();
 
-  res.status(503).json({
-    error: 'TTS unavailable',
-    aiConfig: {
-      provider: aiConfig.provider,
-      hasOfficialTts: aiConfig.hasOfficialTts
-    },
-    details: errors
-  });
+    const { result, errors } = await synthesizeInterviewSpeech(text, voice, 0.95);
+    if (result) {
+      res.setHeader('Content-Type', result.contentType);
+      res.setHeader('X-TTS-Provider', result.provider);
+      res.setHeader('X-TTS-Voice', result.voice);
+      return res.end(result.buffer);
+    }
+
+    res.status(503).json({
+      error: 'TTS unavailable',
+      aiConfig: {
+        provider: aiConfig.provider,
+        hasOfficialTts: aiConfig.hasOfficialTts
+      },
+      details: errors
+    });
+  } catch (err) {
+    console.error('[TTS Test Error]', err);
+    res.status(500).json({ error: 'TTS test failed' });
+  }
 });
 
 // ----------------------------------------------------------------------------
-// AI INTERVIEW API CONNECTION DIAGNOSTIC / TEST ENDPOINT
+// AI INTERVIEW API CONNECTION DIAGNOSTIC / TEST ENDPOINT (ADMIN ONLY)
 // ----------------------------------------------------------------------------
-app.get('/api/interview/test-connection', async (req, res) => {
+app.get('/api/interview/test-connection', requireAdmin, async (req, res) => {
   const startTime = Date.now();
   const aiConfig = getAiConfig();
   const geminiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
@@ -2974,28 +3257,9 @@ app.get('/api/interview/test-connection', async (req, res) => {
         const aiData = await aiRes.json();
         const reply = aiData?.choices?.[0]?.message?.content || '';
 
-        // 2. If OpenAI official, also check TTS
-        let ttsStatus = 'Not configured';
+        let ttsStatus = 'Edge Neural Indonesia (id-ID-ArdiNeural / id-ID-GadisNeural)';
         if (aiConfig.hasOfficialTts) {
-          try {
-            const ttsCheck = await fetch(`${aiConfig.baseUrl}/audio/speech`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${aiConfig.apiKey}`
-              },
-              body: JSON.stringify({
-                model: 'tts-1',
-                input: 'Tes suara OpenAI',
-                voice: 'onyx'
-              })
-            });
-            ttsStatus = ttsCheck.ok 
-              ? 'ACTIVE 100% (OpenAI Neural Voice tts-1: onyx, nova)' 
-              : `HTTP ${ttsCheck.status} - ${await ttsCheck.text()}`;
-          } catch (te) {
-            ttsStatus = 'Error: ' + te.message;
-          }
+          ttsStatus = 'Edge Neural Indonesia + OpenAI gpt-4o-mini-tts / tts-1';
         }
 
         return res.json({
@@ -3006,10 +3270,10 @@ app.get('/api/interview/test-connection', async (req, res) => {
           baseUrl: aiConfig.baseUrl,
           latency: `${latencyMs}ms`,
           chatCompletion: 'OK (Aktif)',
-          ttsEngine: aiConfig.hasOfficialTts ? ttsStatus : 'Fallback Neural Engine (TikTok & Edge)',
+          ttsEngine: ttsStatus,
           aiResponse: reply.trim(),
           message: aiConfig.hasOfficialTts 
-            ? 'Koneksi ke OpenAI API Key RESMI berhasil 100%! Fitur chat & suara ChatGPT Voice aktif.'
+            ? 'Koneksi ke OpenAI API Key RESMI berhasil 100%! Fitur chat & suara Indonesia natural aktif.'
             : 'Koneksi ke AI Gateway berhasil dan aktif 100%!'
         });
       } else {
@@ -3021,7 +3285,7 @@ app.get('/api/interview/test-connection', async (req, res) => {
           model: aiConfig.model,
           baseUrl: aiConfig.baseUrl,
           statusCode: aiRes.status,
-          errorDetails: errBody,
+          errorDetails: errBody.slice(0, 300),
           message: 'Gagal terhubung ke AI API. Periksa kembali validitas API Key atau nama model di file .env.'
         });
       }
@@ -3031,7 +3295,6 @@ app.get('/api/interview/test-connection', async (req, res) => {
         connected: false,
         provider: aiConfig.displayName,
         latency: `${Date.now() - startTime}ms`,
-        error: err.message,
         message: 'Koneksi jaringan ke server AI mengalami kendala.'
       });
     }
@@ -3042,6 +3305,7 @@ app.get('/api/interview/test-connection', async (req, res) => {
       status: 'CONFIGURED',
       connected: true,
       provider: 'Google Gemini (Direct)',
+      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
       message: 'API Key AI belum terdeteksi, namun GEMINI_API_KEY aktif sebagai fallback.'
     });
   }

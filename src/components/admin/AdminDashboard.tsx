@@ -124,6 +124,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobile
   const [realtimeCandidateData, setRealtimeCandidateData] = useState<RegisteredUser | null>(null);
   const [isLoadingReport, setIsLoadingReport] = useState<boolean>(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [expandedInterviewId, setExpandedInterviewId] = useState<string | null>(null);
 
   // Partner Schools & BKK Coordinator State
   const [partnerSchools, setPartnerSchools] = useState<PartnerSchoolInfo[]>([]);
@@ -2018,48 +2019,131 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobile
           )}
 
           {/* TAB 4: AI INTERVIEW LOGS */}
-          {adminTab === 'interview-ai' && (
-            <div className="space-y-6">
-              <div>
-                <h1 className={`text-xl sm:text-2xl font-black ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  Log Evaluasi AI Voice Mock Interview
-                </h1>
-                <p className={`text-xs mt-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Transkrip audio, skor metode STAR, deteksi filler words, dan probabilitas diterima kerja.
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                {candidateListOnly.map((cand, idx) => (
-                  <div key={idx} className={`border rounded-2xl p-5 space-y-3 transition-colors ${
-                    isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
-                  }`}>
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <span className="text-xs font-extrabold text-sky-500">{cand.name}</span>
-                        <span className="text-[10px] text-slate-400 ml-2">({cand.school} • {cand.targetRole})</span>
-                      </div>
-                      <span className="text-xs font-black text-emerald-500 bg-emerald-500/20 px-2.5 py-0.5 rounded border border-emerald-500/30">
-                        Prediksi: {cand.interviewScore || 85}% Lolos
-                      </span>
-                    </div>
-
-                    <div className={`p-3 rounded-xl border text-xs italic ${
-                      isDark ? 'bg-slate-900 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'
-                    }`}>
-                      Transkrip Wawancara: "Saya siap bekerja sistem shift dan mematuhi SOP keselamatan K3 serta 5S di lingkungan pabrik..."
-                    </div>
-
-                    <div className="flex items-center gap-4 text-[11px] text-slate-400 pt-1">
-                      <span>Metode STAR: <strong className="text-sky-500 font-bold">92%</strong></span>
-                      <span>Artikulasi Suara: <strong className="text-emerald-500 font-bold">96.5%</strong></span>
-                      <span>Target: <strong className="text-amber-500 font-bold">{cand.targetCompany}</strong></span>
-                    </div>
+          {adminTab === 'interview-ai' && (() => {
+            const interviewedCandidates = candidateListOnly.filter(
+              c => c.interviewScore !== undefined && c.interviewScore !== null
+            );
+            return (
+              <div className="space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h1 className={`text-xl sm:text-2xl font-black ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                      Log Evaluasi AI Voice Mock Interview
+                    </h1>
+                    <p className={`text-xs mt-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      Data riil transkrip percakapan, skor 4 pilar HRD, dan probabilitas kelulusan siswa.
+                    </p>
                   </div>
-                ))}
+                  <span className="self-start sm:self-auto text-xs font-bold px-3 py-1.5 rounded-xl bg-purple-500/10 text-purple-500 border border-purple-500/20">
+                    {interviewedCandidates.length} Kandidat Selesai Wawancara
+                  </span>
+                </div>
+
+                {interviewedCandidates.length === 0 ? (
+                  <div className={`border rounded-2xl p-10 text-center space-y-2 ${
+                    isDark ? 'bg-[#0f172a] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'
+                  }`}>
+                    <Mic className="w-8 h-8 mx-auto opacity-40 text-purple-500" />
+                    <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                      Belum Ada Siswa yang Menyelesaikan AI Voice Interview
+                    </p>
+                    <p className="text-xs max-w-md mx-auto">
+                      Saat siswa menyelesaikan simulasi panggilan wawancara AI HRD, skor 4 pilar, ringkasan evaluasi, dan transkrip lengkapnya akan otomatis tampil di sini.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {interviewedCandidates.map((cand) => {
+                      const rubric = cand.interviewRubric || {};
+                      const evalObj = (rubric as any).evaluation || rubric;
+                      const starVal = rubric.starScore ?? evalObj.relevanceScore;
+                      const vocalVal = rubric.vocalScore ?? evalObj.articulationScore;
+                      const ethicsVal = rubric.ethicsScore ?? evalObj.etiquetteScore;
+                      const fitVal = rubric.jobFitScore ?? evalObj.jobFitScore;
+                      const summaryText = evalObj.summary || 'Evaluasi wawancara tersimpan di database.';
+                      const recruiterPersona = rubric.recruiterPersona || 'Tim HRD AI';
+                      const transcript: Array<{ speaker: string; text: string; role?: string; timestamp?: string }> =
+                        Array.isArray(rubric.transcript) ? rubric.transcript : [];
+                      const isExpanded = expandedInterviewId === cand.id;
+                      const isHigh = Number(cand.interviewScore) >= 70;
+
+                      return (
+                        <div key={cand.id} className={`border rounded-2xl p-5 space-y-3 transition-colors ${
+                          isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
+                        }`}>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <span className="text-xs font-extrabold text-sky-500">{cand.name}</span>
+                              <span className="text-[11px] text-slate-400 ml-2">
+                                ({cand.school} • {cand.targetRole} • Pewawancara: {recruiterPersona})
+                              </span>
+                            </div>
+                            <span className={`self-start sm:self-auto text-xs font-black px-2.5 py-0.5 rounded border ${
+                              isHigh
+                                ? 'text-emerald-500 bg-emerald-500/15 border-emerald-500/30'
+                                : 'text-amber-500 bg-amber-500/15 border-amber-500/30'
+                            }`}>
+                              Prediksi: {cand.interviewScore}% Lolos
+                            </span>
+                          </div>
+
+                          <div className={`p-3 rounded-xl border text-xs leading-relaxed ${
+                            isDark ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+                          }`}>
+                            <span className="font-bold text-purple-400 mr-1.5">Ringkasan Asesor AI:</span>
+                            <span>"{summaryText}"</span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                            <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-400">
+                              <span>STAR: <strong className="text-sky-500 font-bold">{starVal !== null && starVal !== undefined ? `${starVal}%` : '-'}</strong></span>
+                              <span>Artikulasi: <strong className="text-emerald-500 font-bold">{vocalVal !== null && vocalVal !== undefined ? `${vocalVal}%` : '-'}</strong></span>
+                              <span>Etika: <strong className="text-purple-400 font-bold">{ethicsVal !== null && ethicsVal !== undefined ? `${ethicsVal}%` : '-'}</strong></span>
+                              <span>Job Fit: <strong className="text-amber-500 font-bold">{fitVal !== null && fitVal !== undefined ? `${fitVal}%` : '-'}</strong></span>
+                            </div>
+
+                            {transcript.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedInterviewId(isExpanded ? null : cand.id)}
+                                className="text-xs font-bold text-purple-500 hover:text-purple-400 flex items-center gap-1"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>{isExpanded ? 'Tutup Transkrip' : `Lihat Transkrip (${transcript.length} Percakapan)`}</span>
+                              </button>
+                            )}
+                          </div>
+
+                          {isExpanded && transcript.length > 0 && (
+                            <div className={`mt-2 pt-3 border-t space-y-2 max-h-72 overflow-y-auto pr-1 ${
+                              isDark ? 'border-slate-800' : 'border-slate-200'
+                            }`}>
+                              {transcript.map((turn, tIdx) => (
+                                <div
+                                  key={tIdx}
+                                  className={`p-2.5 rounded-xl text-xs ${
+                                    turn.role === 'assistant'
+                                      ? isDark ? 'bg-purple-950/30 border border-purple-900/50 text-slate-200' : 'bg-purple-50 border border-purple-200 text-slate-700'
+                                      : isDark ? 'bg-slate-900 border border-slate-800 text-slate-300' : 'bg-slate-50 border border-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between font-bold text-[11px] mb-0.5">
+                                    <span className={turn.role === 'assistant' ? 'text-purple-400' : 'text-sky-500'}>{turn.speaker}</span>
+                                    {turn.timestamp && <span className="text-[10px] text-slate-400 font-normal">{turn.timestamp}</span>}
+                                  </div>
+                                  <p className="leading-relaxed">"{turn.text}"</p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* TAB: MANAJEMEN VIDEO EDUKASI (CMS) */}
           {adminTab === 'videos' && (
@@ -2838,10 +2922,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobile
                         </span>
                       </div>
                       <div className="grid grid-cols-4 gap-1 text-[10px] pt-1 font-bold text-center">
-                        <div className="p-1 rounded bg-slate-800/60 text-slate-300">STAR: {cand.interviewRubric?.starScore || 85}%</div>
-                        <div className="p-1 rounded bg-slate-800/60 text-slate-300">Artikulasi: {cand.interviewRubric?.vocalScore || 88}%</div>
-                        <div className="p-1 rounded bg-slate-800/60 text-slate-300">Etika: {cand.interviewRubric?.ethicsScore || 95}%</div>
-                        <div className="p-1 rounded bg-slate-800/60 text-slate-300">Job Fit: {cand.interviewRubric?.jobFitScore || 85}%</div>
+                        <div className="p-1 rounded bg-slate-800/60 text-slate-300">
+                          STAR: {(cand.interviewRubric?.starScore ?? cand.interviewRubric?.evaluation?.relevanceScore) ?? '-'}%
+                        </div>
+                        <div className="p-1 rounded bg-slate-800/60 text-slate-300">
+                          Artikulasi: {(cand.interviewRubric?.vocalScore ?? cand.interviewRubric?.evaluation?.articulationScore) ?? '-'}%
+                        </div>
+                        <div className="p-1 rounded bg-slate-800/60 text-slate-300">
+                          Etika: {(cand.interviewRubric?.ethicsScore ?? cand.interviewRubric?.evaluation?.etiquetteScore) ?? '-'}%
+                        </div>
+                        <div className="p-1 rounded bg-slate-800/60 text-slate-300">
+                          Job Fit: {(cand.interviewRubric?.jobFitScore ?? cand.interviewRubric?.evaluation?.jobFitScore) ?? '-'}%
+                        </div>
                       </div>
                     </div>
                   )}

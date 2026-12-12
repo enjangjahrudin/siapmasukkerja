@@ -1,5 +1,28 @@
 import { TargetRole, InterviewRubric } from '../types';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, universalFetch } from '../config/api';
+
+export interface CandidateInterviewProfile {
+  name?: string;
+  school?: string;
+  major?: string;
+  targetCompany?: string;
+}
+
+export function getPersonalizedGreeting(persona: RecruiterPersonaInfo, candidateName?: string): string {
+  const hour = new Date().getHours();
+  const timeOfDay = hour < 11 ? 'pagi' : hour < 15 ? 'siang' : hour < 18 ? 'sore' : 'malam';
+  const firstName = candidateName ? candidateName.trim().split(/\s+/)[0] : '';
+  const nameCall = firstName ? `, ${firstName}` : '';
+
+  const roleGreetings: Record<string, string> = {
+    hendra: `Halo, selamat ${timeOfDay}${nameCall}. Terima kasih sudah meluangkan waktu untuk panggilan wawancara hari ini. Bagaimana kabarnya? Sebagai pembuka, silakan perkenalkan diri Anda secara singkat, ceritakan latar belakang sekolah serta pengalaman PKL Anda.`,
+    ratna: `Selamat ${timeOfDay}${nameCall}. Terima kasih sudah bergabung di sesi wawancara Quality Control. Sebelum masuk ke detail teknis, silakan perkenalkan diri Anda dan ceritakan pemahaman Anda tentang peran Quality Control di pabrik manufaktur.`,
+    suryo: `Selamat ${timeOfDay}${nameCall}. Terima kasih sudah hadir tepat waktu untuk wawancara tim Engineering. Boleh silakan perkenalkan diri Anda terlebih dahulu dan ceritakan keahlian dasar kelistrikan atau mekanik yang Anda kuasai.`,
+    anton: `Selamat ${timeOfDay}${nameCall}. Terima kasih sudah terhubung untuk sesi wawancara Logistik dan Gudang. Silakan perkenalkan diri Anda secara singkat dan ceritakan pengalaman Anda dalam pencatatan atau pengelolaan barang saat PKL.`
+  };
+
+  return roleGreetings[persona.id] || persona.greeting;
+}
 
 export interface RecruiterPersonaInfo {
   id: string;
@@ -548,16 +571,20 @@ export async function generateAdaptiveFollowUp(
   role: TargetRole,
   nextQuestionIndex: number,
   baseQuestionItem: InterviewQuestionItem,
-  conversationHistory: { role: 'user' | 'assistant'; content: string }[] = []
+  conversationHistory: { role: 'user' | 'assistant'; content: string }[] = [],
+  candidateProfile?: CandidateInterviewProfile,
+  maxTurns: number = 10
 ): Promise<{
   acknowledgement: string;
   adaptiveQuestionText: string;
   fullSpokenDialogue: string;
   isAiLiveGenerated?: boolean;
+  isProbing?: boolean;
+  shouldWrapUp?: boolean;
 }> {
   // 1. Try Live Backend LLM / Gemini Generation if server is online
   try {
-    const res = await fetch(`${API_BASE_URL}/interview/generate-followup`, {
+    const res = await universalFetch(`${API_BASE_URL}/interview/generate-followup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -566,7 +593,9 @@ export async function generateAdaptiveFollowUp(
         userAnswer: userPreviousAnswer,
         questionIndex: nextQuestionIndex,
         baseQuestionText: baseQuestionItem.question,
-        conversationHistory
+        conversationHistory,
+        candidateProfile,
+        maxTurns
       })
     });
 
@@ -577,7 +606,9 @@ export async function generateAdaptiveFollowUp(
           acknowledgement: data.acknowledgement || 'Baik, terima kasih atas penjelasannya.',
           adaptiveQuestionText: data.nextQuestion || baseQuestionItem.question,
           fullSpokenDialogue: data.fullSpoken,
-          isAiLiveGenerated: true
+          isAiLiveGenerated: true,
+          isProbing: Boolean(data.isProbing),
+          shouldWrapUp: Boolean(data.shouldWrapUp)
         };
       }
     }
@@ -588,6 +619,20 @@ export async function generateAdaptiveFollowUp(
   // 2. Intelligent High-Grade Heuristic Engine Fallback (Zero Latency)
   const text = (userPreviousAnswer || '').toLowerCase().trim();
   const wordCount = text.split(/\s+/).filter(Boolean).length;
+
+  // Probing guard if answer is very short
+  if (wordCount > 0 && wordCount < 8 && nextQuestionIndex < maxTurns) {
+    const ack = 'Baik, saya tangkap poin awalnya.';
+    const q = 'Boleh diceritakan lebih detail contoh nyata saat PKL atau praktik di bengkel sekolah terkait hal tersebut?';
+    return {
+      acknowledgement: ack,
+      adaptiveQuestionText: q,
+      fullSpokenDialogue: `${ack} ${q}`,
+      isAiLiveGenerated: false,
+      isProbing: true,
+      shouldWrapUp: false
+    };
+  }
 
   // Topical extraction
   const hasPkl = text.includes('pkl') || text.includes('magang') || text.includes('prakerin') || text.includes('bengkel') || text.includes('sekolah');
@@ -627,7 +672,9 @@ export async function generateAdaptiveFollowUp(
     acknowledgement,
     adaptiveQuestionText: adaptiveQuestion,
     fullSpokenDialogue,
-    isAiLiveGenerated: false
+    isAiLiveGenerated: false,
+    isProbing: false,
+    shouldWrapUp: nextQuestionIndex >= maxTurns
   };
 }
 
@@ -705,7 +752,7 @@ export async function evaluateInterviewSessionWithAi(
   }
 
   try {
-    const res = await fetch(`${API_BASE_URL}/interview/evaluate-session`, {
+    const res = await universalFetch(`${API_BASE_URL}/interview/evaluate-session`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

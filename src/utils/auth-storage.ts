@@ -1,5 +1,5 @@
 import { TargetRole } from '../types';
-import { API_BASE_URL } from '../config/api';
+import { API_BASE_URL, universalFetch } from '../config/api';
 
 export interface UserTestRecord {
   id: string;
@@ -573,6 +573,8 @@ export const fetchUserProfile = async (userId: string): Promise<RegisteredUser |
           psychotestScore: resData.user.psychotestScore !== null && resData.user.psychotestScore !== undefined ? resData.user.psychotestScore : current?.psychotestScore,
           mechanicalScore: resData.user.mechanicalScore !== null && resData.user.mechanicalScore !== undefined ? resData.user.mechanicalScore : current?.mechanicalScore,
           interviewScore: resData.user.interviewScore !== null && resData.user.interviewScore !== undefined ? resData.user.interviewScore : current?.interviewScore,
+          interviewRubric: resData.user.interviewRubric || current?.interviewRubric,
+          interviewTokens: resData.user.interviewTokens !== undefined && resData.user.interviewTokens !== null ? resData.user.interviewTokens : current?.interviewTokens,
           streakDays: resData.user.streakDays ?? current?.streakDays ?? (cleanHistory.length > 0 ? 3 : 1),
           lastPracticeDate: resData.user.lastPracticeDate || current?.lastPracticeDate,
           practiceDates: resData.user.practiceDates || current?.practiceDates
@@ -830,6 +832,23 @@ export const recordUserTestResult = async (
   if (record.testType === 'arithmetic') updatedUser.arithmeticScore = record.score;
   if (record.testType === 'kraepelin' && record.details) updatedUser.kraepelinScore = record.details as any;
   if (record.testType === 'multiplication' && record.details) updatedUser.multiplicationScore = record.details as any;
+  if (record.testType === 'interview') {
+    updatedUser.interviewScore = record.score;
+    const evalObj = record.details?.evaluation || record.details || {};
+    updatedUser.interviewRubric = {
+      starScore: evalObj.relevanceScore ?? evalObj.starScore ?? null,
+      vocalScore: evalObj.articulationScore ?? evalObj.vocalScore ?? null,
+      ethicsScore: evalObj.etiquetteScore ?? evalObj.ethicsScore ?? null,
+      jobFitScore: evalObj.jobFitScore ?? null,
+      summary: evalObj.summary || '',
+      strengths: Array.isArray(evalObj.strengths) ? evalObj.strengths : [],
+      weaknesses: Array.isArray(evalObj.weaknesses) ? evalObj.weaknesses : [],
+      actionableFeedback: evalObj.actionableFeedback || '',
+      targetRole: record.details?.targetRole || null,
+      recruiterPersona: record.details?.recruiterPersona || null,
+      transcript: Array.isArray(record.details?.transcript) ? record.details.transcript : []
+    };
+  }
 
   // Recalculate stats
   const stats = calculateUserRealtimeStats(updatedUser);
@@ -941,6 +960,85 @@ export const topUpUserInterviewTokens = (amount: number, userId?: string): numbe
     window.dispatchEvent(new CustomEvent('siapkerja_tokens_updated', { detail: newTokens }));
   }
   return newTokens;
+};
+
+/**
+ * Set & broadcast exact AI Interview token balance from server sync
+ */
+const applySyncedTokenBalance = (newTokens: number, userId?: string): number => {
+  const user = getActiveSession();
+  if (user && (!userId || user.id === userId)) {
+    user.interviewTokens = newTokens;
+    saveUser(user);
+    setActiveSession(user);
+  }
+  const uid = userId || user?.id || 'guest';
+  localStorage.setItem('siapkerja_interview_tokens_' + uid, String(newTokens));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('siapkerja_tokens_updated', { detail: newTokens }));
+  }
+  return newTokens;
+};
+
+/**
+ * Deduct 1 AI Interview token synced with MySQL backend (with offline fallback)
+ */
+export const syncDeductInterviewToken = async (userId?: string): Promise<{ success: boolean; tokens: number; message?: string }> => {
+  const user = getActiveSession();
+  const uid = userId || user?.id;
+  if (!uid) {
+    const ok = deductUserInterviewToken(userId);
+    return { success: ok, tokens: getUserInterviewTokens(userId) };
+  }
+  if (user?.isAdmin) {
+    return { success: true, tokens: user.interviewTokens ?? 99 };
+  }
+
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/user/interview-tokens/deduct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: uid })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      const synced = applySyncedTokenBalance(Number(data.interviewTokens ?? 0), uid);
+      return { success: true, tokens: synced };
+    }
+    if (res.status === 402 || (data && data.interviewTokens === 0)) {
+      applySyncedTokenBalance(0, uid);
+      return { success: false, tokens: 0, message: data.message };
+    }
+  } catch (_) {
+    // Offline / network error fallback
+  }
+
+  const ok = deductUserInterviewToken(uid);
+  return { success: ok, tokens: getUserInterviewTokens(uid) };
+};
+
+/**
+ * Top up AI Interview tokens synced with MySQL backend (admin / testing)
+ */
+export const syncTopUpInterviewTokens = async (amount: number, userId?: string): Promise<number> => {
+  const user = getActiveSession();
+  const uid = userId || user?.id;
+  if (uid) {
+    try {
+      const res = await universalFetch(`${API_BASE_URL}/admin/interview-tokens/topup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: uid, amount })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && typeof data.interviewTokens === 'number') {
+          return applySyncedTokenBalance(data.interviewTokens, uid);
+        }
+      }
+    } catch (_) {}
+  }
+  return topUpUserInterviewTokens(amount, uid);
 };
 
 /**

@@ -102,7 +102,7 @@ export const AiInterviewComingSoon: React.FC<AiInterviewComingSoonProps> = ({
                 1. Voice Call Realtime dengan Avatar HRD
               </h4>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                Tanya jawab interaktif langsung melalui suara (audio) dengan karakter HRD berpengalaman (Pak Hendra, Bu Sarah, dan Bu Rina) berstandar Toyota, Astra, dan Epson.
+                Tanya jawab interaktif langsung melalui suara (audio) dengan karakter HRD berpengalaman (Bapak Hendra, Ibu Ratna, Bapak Suryo, dan Bapak Anton) berstandar Toyota, Astra, dan Epson.
               </p>
             </div>
           </div>

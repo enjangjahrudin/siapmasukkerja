@@ -17,7 +17,6 @@ import { PsychotestHub } from './components/psychotest/PsychotestHub';
 import { WarteggCanvas } from './components/wartegg/WarteggCanvas';
 import { TipsHub } from './components/tips/TipsHub';
 import { AiInterviewSimulator } from './components/interview/AiInterviewSimulator';
-import { AiInterviewComingSoon } from './components/interview/AiInterviewComingSoon';
 import { StudentRaporModal } from './components/rapor/StudentRaporModal';
 import { FullTryoutModal } from './components/tryout/FullTryoutModal';
 import { DailyStreakModal } from './components/streak/DailyStreakModal';
@@ -409,29 +408,16 @@ export const App: React.FC = () => {
 
                 {activeNavTab === 'interview' && (
                   <div className="w-full px-1 sm:px-3 pt-1 pb-24">
-                    {currentUser?.isAdmin ? (
-                      <AiInterviewSimulator 
-                        targetRole={userTargetRole} 
-                        isAdmin={true}
-                        setTargetRole={(r) => {
-                          if (currentUser) {
-                            updateActiveUserScore({ targetRole: r });
-                            setCurrentUser(getActiveSession());
-                          }
-                        }}
-                      />
-                    ) : (
-                      <AiInterviewComingSoon
-                        onExploreTests={() => {
-                          sounds.playClick();
-                          setActiveNavTab('tests');
-                        }}
-                        onExploreTips={() => {
-                          sounds.playClick();
-                          setActiveNavTab('tips');
-                        }}
-                      />
-                    )}
+                    <AiInterviewSimulator 
+                      targetRole={userTargetRole} 
+                      isAdmin={Boolean(currentUser?.isAdmin)}
+                      setTargetRole={(r) => {
+                        if (currentUser) {
+                          updateActiveUserScore({ targetRole: r });
+                          setCurrentUser(getActiveSession());
+                        }
+                      }}
+                    />
                   </div>
                 )}
 

@@ -444,10 +444,18 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
                     <span className="text-[9px] text-emerald-500 font-bold">Teruji STAR</span>
                   </div>
                   <div className="grid grid-cols-4 gap-1 text-[9px] font-bold text-center">
-                    <div className="py-1 px-0.5 rounded bg-slate-800/60 text-slate-300 truncate">STAR: {current.interviewRubric?.starScore || 85}%</div>
-                    <div className="py-1 px-0.5 rounded bg-slate-800/60 text-slate-300 truncate">Vokal: {current.interviewRubric?.vocalScore || 88}%</div>
-                    <div className="py-1 px-0.5 rounded bg-slate-800/60 text-slate-300 truncate">Etika: {current.interviewRubric?.ethicsScore || 95}%</div>
-                    <div className="py-1 px-0.5 rounded bg-slate-800/60 text-slate-300 truncate">Fit: {current.interviewRubric?.jobFitScore || 85}%</div>
+                    <div className="py-1 px-0.5 rounded bg-slate-800/60 text-slate-300 truncate">
+                      STAR: {(current.interviewRubric?.starScore ?? current.interviewRubric?.evaluation?.relevanceScore) ?? '-'}%
+                    </div>
+                    <div className="py-1 px-0.5 rounded bg-slate-800/60 text-slate-300 truncate">
+                      Vokal: {(current.interviewRubric?.vocalScore ?? current.interviewRubric?.evaluation?.articulationScore) ?? '-'}%
+                    </div>
+                    <div className="py-1 px-0.5 rounded bg-slate-800/60 text-slate-300 truncate">
+                      Etika: {(current.interviewRubric?.ethicsScore ?? current.interviewRubric?.evaluation?.etiquetteScore) ?? '-'}%
+                    </div>
+                    <div className="py-1 px-0.5 rounded bg-slate-800/60 text-slate-300 truncate">
+                      Fit: {(current.interviewRubric?.jobFitScore ?? current.interviewRubric?.evaluation?.jobFitScore) ?? '-'}%
+                    </div>
                   </div>
                 </div>
               )}

@@ -6,6 +6,7 @@ import {
   RecruiterPersonaInfo,
   generateAdaptiveFollowUp,
   evaluateInterviewSessionWithAi,
+  getPersonalizedGreeting,
   InterviewQuestionItem 
 } from '../../data/interview-data';
 import { sounds } from '../../utils/sound-effects';
@@ -48,8 +49,8 @@ import confetti from 'canvas-confetti';
 import { useTheme } from '../../utils/theme-context';
 import { 
   getUserInterviewTokens, 
-  deductUserInterviewToken, 
-  topUpUserInterviewTokens,
+  syncDeductInterviewToken,
+  syncTopUpInterviewTokens,
   getActiveSession,
   updateActiveUserScore,
   recordUserTestResult
@@ -116,6 +117,8 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   const [selectedTopUpPackage, setSelectedTopUpPackage] = useState<number | null>(null);
   const [topUpSuccessNotice, setTopUpSuccessNotice] = useState<string | null>(null);
   const [micPermissionBlocked, setMicPermissionBlocked] = useState<boolean>(false);
+  const [speechRecognitionSupported, setSpeechRecognitionSupported] = useState<boolean>(true);
+  const [isTestingVoice, setIsTestingVoice] = useState<boolean>(false);
 
   // Evaluation Results
   const [aiEvaluation, setAiEvaluation] = useState<{
@@ -180,7 +183,14 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   const callTimerRef = useRef<any>(null);
   const recognitionActiveRef = useRef<boolean>(false);
   const audioRef = useRef<HTMLAudioElement | null>(null); // For server TTS playback & interrupt
-  const audioContextRef = useRef<AudioContext | null>(null); // Web Audio API for volume boost
+  const audioContextRef = useRef<AudioContext | null>(null); // Web Audio API for clean gain & compression
+  const handleCommitRef = useRef<((textToSubmit?: string) => Promise<void>) | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
+  const isMicMutedRef = useRef<boolean>(isMicMuted);
+  const isEvaluatingRef = useRef<boolean>(false);
+  const speechSessionIdRef = useRef<number>(0);
+
+  isMicMutedRef.current = isMicMuted;
 
   // Synchronize Token Balance with storage & events
   useEffect(() => {
@@ -231,7 +241,10 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (SpeechRecognition) {
+      if (!SpeechRecognition) {
+        setSpeechRecognitionSupported(false);
+        setIsKeyboardMode(true);
+      } else {
         const recognition = new SpeechRecognition();
         recognition.continuous = true;
         recognition.interimResults = true;
@@ -240,6 +253,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
         recognition.onstart = () => {
           recognitionActiveRef.current = true;
           setIsRecording(true);
+          setMicPermissionBlocked(false);
         };
 
         recognition.onresult = (event: any) => {
@@ -257,17 +271,13 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
               const prevLower = prev.toLowerCase();
               const currLower = chunk.toLowerCase();
 
-              // If current chunk contains previous chunk or starts with it (Android Chrome cumulative bug),
-              // replace previous chunk with the fuller current chunk!
               if (currLower.startsWith(prevLower) || currLower.includes(prevLower)) {
                 parts[parts.length - 1] = chunk;
                 continue;
               }
-              // If previous chunk already contains the current chunk, skip it
               if (prevLower.includes(currLower) || prevLower.endsWith(currLower)) {
                 continue;
               }
-              // If there is overlapping suffix/prefix (e.g. prev ends with "selamat", curr starts with "selamat pagi")
               const prevWords = prev.split(/\s+/);
               const currWords = chunk.split(/\s+/);
               let overlap = 0;
@@ -280,7 +290,6 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
                 }
               }
               if (overlap > 0) {
-                // Merge without duplicating the overlapping words
                 parts[parts.length - 1] = `${prev} ${currWords.slice(overlap).join(' ')}`;
                 continue;
               }
@@ -289,20 +298,17 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
           }
 
           let fullText = parts.join(' ').trim();
-          
-          // Additional cleanup: Remove consecutive duplicate words or identical 2-4 word phrases
           fullText = fullText.replace(/\b(\w+(?:\s+\w+){0,3})\s+\1\b/gi, '$1').trim();
 
           if (fullText) {
             setUserInputText(fullText);
 
-            // Reset silence detector
             if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-            // Relaxed natural pause: 3000ms (3.0 seconds) and at least 4 words so user doesn't get cut off mid-thought!
+            // Relaxed natural pause: 3000ms (3.0 seconds) and at least 4 words so user doesn't get cut off mid-thought
             if (fullText.split(/\s+/).length >= 4) {
               silenceTimerRef.current = setTimeout(() => {
-                if (recognitionActiveRef.current) {
-                  handleCommitCandidateAnswer(fullText);
+                if (recognitionActiveRef.current && !isEvaluatingRef.current && !isSubmittingRef.current) {
+                  handleCommitRef.current?.(fullText);
                 }
               }, 3000);
             }
@@ -315,6 +321,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
           setIsRecording(false);
           if (err?.error === 'not-allowed' || err?.error === 'service-not-allowed') {
             setMicPermissionBlocked(true);
+            setIsKeyboardMode(true);
           }
         };
 
@@ -339,6 +346,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
   // ─── Interrupt AI speech (user taps avatar while AI is talking) ──────────
   const interruptAiSpeech = () => {
+    speechSessionIdRef.current += 1;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.src = '';
@@ -346,12 +354,15 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     }
     window.speechSynthesis?.cancel();
     setIsAiSpeaking(false);
+    setIsTestingVoice(false);
     startListeningToUser();
   };
 
   // ─── Web Speech API fallback TTS (last resort) ────────────────────────────
   const speakWithWebSpeech = (text: string, onDoneCallback?: () => void) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setIsAiSpeaking(false);
+      setIsTestingVoice(false);
       if (onDoneCallback) onDoneCallback();
       return;
     }
@@ -359,29 +370,39 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'id-ID';
     const isMale = persona.gender === 'male';
-    utterance.pitch = isMale ? 0.75 : 1.05;
-    utterance.rate = isMale ? 0.92 : 0.97;
+    utterance.pitch = isMale ? 0.85 : 1.04;
+    utterance.rate = isMale ? 0.94 : 0.98;
     const voices = window.speechSynthesis.getVoices();
-    const preferred = voices.find(v => v.lang.includes('id') || v.lang.includes('ID'));
+    const idVoices = voices.filter(v => v.lang.toLowerCase().startsWith('id'));
+    const genderMatched = idVoices.find(v => {
+      const n = v.name.toLowerCase();
+      return isMale ? (n.includes('ardi') || n.includes('male') || n.includes('laki')) : (n.includes('gadis') || n.includes('female') || n.includes('wanita'));
+    });
+    const preferred = genderMatched || idVoices[0] || voices.find(v => v.lang.toLowerCase().includes('id'));
     if (preferred) utterance.voice = preferred;
     utterance.onstart = () => { setIsAiSpeaking(true); setConversationStatus('ai_talking'); };
     utterance.onend = () => {
       setIsAiSpeaking(false);
+      setIsTestingVoice(false);
       if (onDoneCallback) onDoneCallback(); else startListeningToUser();
     };
     utterance.onerror = () => {
       setIsAiSpeaking(false);
+      setIsTestingVoice(false);
       if (onDoneCallback) onDoneCallback(); else startListeningToUser();
     };
     window.speechSynthesis.speak(utterance);
   };
 
-  // ─── Primary TTS: Server-side Neural Voice (OpenAI / TikTok / Edge) ────
+  // ─── Primary TTS: Server-side Neural Voice Indonesia Natural ────
   const speakText = async (text: string, onDoneCallback?: () => void) => {
     if (!text.trim()) {
+      setIsTestingVoice(false);
       if (onDoneCallback) onDoneCallback();
       return;
     }
+
+    const mySessionId = ++speechSessionIdRef.current;
 
     // Stop mic recognition immediately before playing so mobile devices switch away from in-call earpiece to loud loudspeaker
     stopListeningToUser();
@@ -404,20 +425,24 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
         body: JSON.stringify({
           text,
           voice: persona.ttsVoice || 'onyx',
-          speed: persona.gender === 'male' ? 0.92 : 0.98
+          speed: persona.gender === 'male' ? 0.94 : 0.98
         }),
-        signal: AbortSignal.timeout(15000) // 15s timeout
+        signal: AbortSignal.timeout(15000)
       });
+
+      if (mySessionId !== speechSessionIdRef.current) return;
 
       if (response.ok) {
         const blob = await response.blob();
+        if (mySessionId !== speechSessionIdRef.current) return;
+
         if (blob.size > 0) {
           const audioUrl = URL.createObjectURL(blob);
           const audio = new Audio(audioUrl);
           audio.volume = 1.0;
           audioRef.current = audio;
 
-          // Hardware volume booster using Web Audio API GainNode (85% boost for loud speaker output)
+          // Clean loudness processing without distortion (DynamicsCompressor + gentle 1.15x gain)
           try {
             const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
             if (AudioCtx) {
@@ -429,9 +454,11 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
                 ctx.resume();
               }
               const source = ctx.createMediaElementSource(audio);
+              const compressor = ctx.createDynamicsCompressor();
               const gainNode = ctx.createGain();
-              gainNode.gain.value = 1.85; // 85% louder volume boost
-              source.connect(gainNode);
+              gainNode.gain.value = 1.15;
+              source.connect(compressor);
+              compressor.connect(gainNode);
               gainNode.connect(ctx.destination);
             }
           } catch (audioCtxErr) {
@@ -442,6 +469,8 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
             URL.revokeObjectURL(audioUrl);
             audioRef.current = null;
             setIsAiSpeaking(false);
+            setIsTestingVoice(false);
+            if (mySessionId !== speechSessionIdRef.current) return;
             if (onDoneCallback) onDoneCallback(); else startListeningToUser();
           };
 
@@ -449,25 +478,25 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
             URL.revokeObjectURL(audioUrl);
             audioRef.current = null;
             setIsAiSpeaking(false);
-            // Fallback to Web Speech on audio error
+            if (mySessionId !== speechSessionIdRef.current) return;
             speakWithWebSpeech(text, onDoneCallback);
           };
 
           audio.play().catch(() => {
-            // Autoplay blocked or error — use Web Speech fallback
             setIsAiSpeaking(false);
+            if (mySessionId !== speechSessionIdRef.current) return;
             speakWithWebSpeech(text, onDoneCallback);
           });
-          return; // Success path
+          return;
         }
       }
 
-      // Server returned non-ok or empty → fallback
       console.warn('[TTS] Server TTS unavailable, using Web Speech fallback');
       setIsAiSpeaking(false);
       speakWithWebSpeech(text, onDoneCallback);
 
     } catch (err) {
+      if (mySessionId !== speechSessionIdRef.current) return;
       console.warn('[TTS] Server TTS error:', err);
       setIsAiSpeaking(false);
       speakWithWebSpeech(text, onDoneCallback);
@@ -476,7 +505,8 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
   // Start listening to user voice automatically
   const startListeningToUser = () => {
-    if (isMicMuted) {
+    if (isEvaluatingRef.current) return;
+    if (isMicMutedRef.current) {
       setConversationStatus('user_listening');
       return;
     }
@@ -508,28 +538,33 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   };
 
   // Start interview call session
-  const handleStartCall = () => {
+  const handleStartCall = async () => {
     if (tokenBalance <= 0) {
       sounds.playWrong();
       setIsTopUpModalOpen(true);
       return;
     }
 
-    const success = deductUserInterviewToken();
-    if (!success) {
+    const deductRes = await syncDeductInterviewToken(activeUser?.id);
+    if (!deductRes.success) {
+      setTokenBalance(deductRes.tokens);
+      sounds.playWrong();
       setIsTopUpModalOpen(true);
       return;
     }
-    setTokenBalance(getUserInterviewTokens());
+    setTokenBalance(deductRes.tokens);
 
     sounds.playBeep();
+    isEvaluatingRef.current = false;
+    isSubmittingRef.current = false;
+    setIsEvaluatingPostCall(false);
     setSessionState('interviewing');
     setTurnCount(1);
     setUserInputText('');
     setTranscriptHistory([]);
     setAiEvaluation(null);
 
-    const initialGreeting = persona.greeting;
+    const initialGreeting = getPersonalizedGreeting(persona, activeUser?.name);
     setLatestAiDialogue(initialGreeting);
 
     const initialTurn: TranscriptTurn = {
@@ -543,138 +578,182 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
     setTimeout(() => {
       speakText(initialGreeting);
-    }, 600);
+    }, 500);
   };
 
   // Candidate finished speaking turn -> submit to AI HRD
   const handleCommitCandidateAnswer = async (textToSubmit?: string) => {
+    if (isSubmittingRef.current || isEvaluatingRef.current) return;
     const answer = (textToSubmit || userInputText).trim();
     if (!answer) return;
 
-    stopListeningToUser();
-    sounds.playCorrect();
-    setConversationStatus('evaluating');
+    isSubmittingRef.current = true;
+    try {
+      stopListeningToUser();
+      sounds.playCorrect();
+      setConversationStatus('evaluating');
 
-    const candidateTurn: TranscriptTurn = {
-      id: `turn-cand-${turnCount}`,
-      speaker: activeUser?.name || 'Kandidat (Anda)',
-      role: 'user',
-      text: answer,
-      timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-    };
+      const currentTurn = turnCount;
+      const candidateTurn: TranscriptTurn = {
+        id: `turn-cand-${currentTurn}-${Date.now()}`,
+        speaker: activeUser?.name || 'Kandidat (Anda)',
+        role: 'user',
+        text: answer,
+        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      };
 
-    const updatedTranscript = [...transcriptHistory, candidateTurn];
-    setTranscriptHistory(updatedTranscript);
-    setUserInputText('');
+      const updatedTranscript = [...transcriptHistory, candidateTurn];
+      setTranscriptHistory(updatedTranscript);
+      setUserInputText('');
 
-    // Comprehensive interview session: auto-wrap up only after extensive exploration (turn 11+)
-    // Candidate can also end anytime with the red button
-    if (turnCount >= 11) {
-      handleEndCallAndEvaluate(updatedTranscript);
-      return;
+      if (currentTurn >= 11) {
+        await handleEndCallAndEvaluate(updatedTranscript, false);
+        return;
+      }
+
+      const baseBank = interviewQuestionsBank[targetRole] || interviewQuestionsBank.operator;
+      const baseQuestion = baseBank[Math.min(currentTurn, baseBank.length - 1)] || baseBank[baseBank.length - 1];
+
+      const historyForAi = updatedTranscript.map(t => ({
+        role: (t.role === 'assistant' ? 'assistant' : 'user') as 'assistant' | 'user',
+        content: t.text
+      }));
+
+      const followUp = await generateAdaptiveFollowUp(
+        answer,
+        targetRole,
+        currentTurn,
+        baseQuestion,
+        historyForAi,
+        {
+          name: activeUser?.name,
+          school: activeUser?.school,
+          major: activeUser?.major,
+          targetCompany: activeUser?.targetCompany
+        },
+        10
+      );
+      const aiSpeech = followUp.fullSpokenDialogue;
+
+      setLatestAiDialogue(aiSpeech);
+      setTurnCount(prev => prev + 1);
+
+      const aiNextTurn: TranscriptTurn = {
+        id: `turn-ai-${currentTurn}-${Date.now()}`,
+        speaker: persona.name,
+        role: 'assistant',
+        text: aiSpeech,
+        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      };
+      const nextTranscript = [...updatedTranscript, aiNextTurn];
+      setTranscriptHistory(nextTranscript);
+
+      setTimeout(() => {
+        if (followUp.shouldWrapUp) {
+          speakText(aiSpeech, () => {
+            handleEndCallAndEvaluate(nextTranscript, true);
+          });
+        } else {
+          speakText(aiSpeech);
+        }
+      }, 250);
+    } finally {
+      isSubmittingRef.current = false;
     }
-
-    // Call dynamic follow-up AI generator with multi-turn history
-    const baseBank = interviewQuestionsBank[targetRole] || interviewQuestionsBank.operator;
-    const baseQuestion = baseBank[turnCount] || baseBank[baseBank.length - 1];
-
-    // Pass conversation history so AI has full context and does NOT repeat questions or phrases
-    const historyForAi = updatedTranscript.map(t => ({
-      role: (t.role === 'assistant' ? 'assistant' : 'user') as 'assistant' | 'user',
-      content: t.text
-    }));
-
-    const followUp = await generateAdaptiveFollowUp(answer, targetRole, turnCount, baseQuestion, historyForAi);
-    const aiSpeech = followUp.fullSpokenDialogue;
-
-    setLatestAiDialogue(aiSpeech);
-    setTurnCount(prev => prev + 1);
-
-    const aiNextTurn: TranscriptTurn = {
-      id: `turn-ai-${turnCount}`,
-      speaker: persona.name,
-      role: 'assistant',
-      text: aiSpeech,
-      timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-    };
-    setTranscriptHistory([...updatedTranscript, aiNextTurn]);
-
-    setTimeout(() => {
-      speakText(aiSpeech);
-    }, 300);
   };
 
-  // Gracefully end call and compute AI Evaluation
-  const handleEndCallAndEvaluate = async (transcriptToEvaluate?: TranscriptTurn[]) => {
+  handleCommitRef.current = handleCommitCandidateAnswer;
+
+  // Gracefully end call and compute AI Evaluation in parallel with closing speech
+  const handleEndCallAndEvaluate = async (
+    transcriptToEvaluate?: TranscriptTurn[],
+    skipClosingSpeech: boolean = false
+  ) => {
+    if (isEvaluatingRef.current) return;
+    isEvaluatingRef.current = true;
     stopListeningToUser();
-    window.speechSynthesis.cancel();
+    speechSessionIdRef.current += 1;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+    window.speechSynthesis?.cancel();
     setIsAiSpeaking(false);
     setIsEvaluatingPostCall(true);
+    setConversationStatus('evaluating');
 
     const currentTranscript = transcriptToEvaluate || transcriptHistory;
 
-    // Speak natural closing remark
-    speakText(persona.closing, async () => {
-      // Analyze entire transcript with Sumopod AI
-      const evalResult = await evaluateInterviewSessionWithAi(
-        activeUser?.name || 'Kandidat',
-        targetRole,
-        persona.name,
-        currentTranscript.map(t => ({ speaker: t.speaker, text: t.text, role: t.role }))
-      );
+    const evalPromise = evaluateInterviewSessionWithAi(
+      activeUser?.name || 'Kandidat',
+      targetRole,
+      persona.name,
+      currentTranscript.map(t => ({ speaker: t.speaker, text: t.text, role: t.role }))
+    );
 
-      setAiEvaluation(evalResult);
-      setIsEvaluatingPostCall(false);
-      setReviewingSessionMeta(null);
-      setSessionState('evaluated');
-      setConversationStatus('idle');
+    const closingPromise = skipClosingSpeech
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          const safetyTimer = setTimeout(() => resolve(), 12000);
+          speakText(persona.closing, () => {
+            clearTimeout(safetyTimer);
+            resolve();
+          });
+        });
 
-      if (evalResult.totalAcceptanceProbability >= 70) {
-        sounds.playCelebration();
-        confetti({ particleCount: 100, spread: 80 });
-      } else {
-        sounds.playClick();
-      }
+    const [evalResult] = await Promise.all([evalPromise, closingPromise]);
 
-      // Save to local archive
-      const newSession: SavedInterviewSession = {
-        id: 'iv_' + Date.now(),
-        completedAt: new Date().toISOString(),
-        targetRole,
-        recruiterPersona: persona.name,
+    isEvaluatingRef.current = false;
+    setAiEvaluation(evalResult);
+    setIsEvaluatingPostCall(false);
+    setReviewingSessionMeta(null);
+    setSessionState('evaluated');
+    setConversationStatus('idle');
+
+    if (evalResult.totalAcceptanceProbability >= 70) {
+      sounds.playCelebration();
+      confetti({ particleCount: 100, spread: 80 });
+    } else {
+      sounds.playClick();
+    }
+
+    const newSession: SavedInterviewSession = {
+      id: 'iv_' + Date.now(),
+      completedAt: new Date().toISOString(),
+      targetRole,
+      recruiterPersona: persona.name,
+      score: evalResult.totalAcceptanceProbability,
+      totalQuestions: currentTranscript.filter(t => t.role === 'user').length,
+      evaluation: evalResult,
+      transcript: currentTranscript
+    };
+
+    try {
+      const raw = localStorage.getItem('siapkerja_interview_sessions');
+      const existing: SavedInterviewSession[] = raw ? JSON.parse(raw) : [];
+      const updated = [newSession, ...existing.filter(s => s.id !== newSession.id)];
+      localStorage.setItem('siapkerja_interview_sessions', JSON.stringify(updated.slice(0, 50)));
+      setInterviewSessions(getStoredInterviewSessions());
+    } catch (e) {
+      console.error('Failed to save session locally', e);
+    }
+
+    if (activeUser) {
+      recordUserTestResult({
+        testType: 'interview',
+        testName: `AI Voice Call — ${persona.name}`,
         score: evalResult.totalAcceptanceProbability,
         totalQuestions: currentTranscript.filter(t => t.role === 'user').length,
-        evaluation: evalResult,
-        transcript: currentTranscript
-      };
-
-      try {
-        const raw = localStorage.getItem('siapkerja_interview_sessions');
-        const existing: SavedInterviewSession[] = raw ? JSON.parse(raw) : [];
-        const updated = [newSession, ...existing.filter(s => s.id !== newSession.id)];
-        localStorage.setItem('siapkerja_interview_sessions', JSON.stringify(updated.slice(0, 50)));
-        setInterviewSessions(getStoredInterviewSessions());
-      } catch (e) {
-        console.error('Failed to save session locally', e);
-      }
-
-      // Save score & history to User Database
-      if (activeUser) {
-        recordUserTestResult({
-          testType: 'interview',
-          testName: `AI Voice Call — ${persona.name}`,
-          score: evalResult.totalAcceptanceProbability,
-          totalQuestions: currentTranscript.filter(t => t.role === 'user').length,
-          correctAnswers: evalResult.totalAcceptanceProbability >= 70 ? 1 : 0,
-          details: {
-            targetRole,
-            recruiterPersona: persona.name,
-            evaluation: evalResult,
-            transcript: currentTranscript
-          }
-        });
-      }
-    });
+        correctAnswers: evalResult.totalAcceptanceProbability >= 70 ? 1 : 0,
+        details: {
+          targetRole,
+          recruiterPersona: persona.name,
+          evaluation: evalResult,
+          transcript: currentTranscript
+        }
+      });
+    }
   };
 
   // Open historical session review
@@ -701,9 +780,9 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   };
 
   // Top Up Tokens Handler
-  const handleTopUpTokens = (amount: number, packageName: string) => {
+  const handleTopUpTokens = async (amount: number, packageName: string) => {
     sounds.playCorrect();
-    const newBal = topUpUserInterviewTokens(amount);
+    const newBal = await syncTopUpInterviewTokens(amount, activeUser?.id);
     setTokenBalance(newBal);
     setTopUpSuccessNotice(`🎉 Berhasil Top Up ${amount} Kredit Interview (${packageName})! Saldo Anda sekarang: ${newBal} Kredit.`);
     confetti({ particleCount: 50, spread: 60 });
@@ -852,30 +931,55 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
               </div>
 
               {/* Selected Recruiter Card Preview */}
-              <div className={`border rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-4 ${
+              <div className={`border rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 ${
                 isDark ? 'bg-slate-800/60 border-slate-700/60' : 'bg-purple-50/70 border-purple-200'
               }`}>
-                <div className="relative">
-                  <img
-                    src={persona.avatarUrl}
-                    alt={persona.name}
-                    className="w-20 h-20 rounded-full object-cover border-3 border-purple-500 shadow-md"
-                  />
-                  <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900 flex items-center justify-center">
-                    <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-                  </span>
-                </div>
-
-                <div className="text-center sm:text-left space-y-1">
-                  <div className="flex items-center justify-center sm:justify-start gap-2">
-                    <h3 className="text-base font-black text-slate-900 dark:text-white">{persona.name}</h3>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300">
-                      AI Recruiter
+                <div className="flex flex-col sm:flex-row items-center gap-4">
+                  <div className="relative">
+                    <img
+                      src={persona.avatarUrl}
+                      alt={persona.name}
+                      className="w-20 h-20 rounded-full object-cover border-3 border-purple-500 shadow-md"
+                    />
+                    <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900 flex items-center justify-center">
+                      <span className="w-2 h-2 rounded-full bg-white animate-ping" />
                     </span>
                   </div>
-                  <p className="text-xs font-semibold text-purple-600 dark:text-purple-300">{persona.roleTitle}</p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">{persona.companyContext}</p>
+
+                  <div className="text-center sm:text-left space-y-1">
+                    <div className="flex items-center justify-center sm:justify-start gap-2">
+                      <h3 className="text-base font-black text-slate-900 dark:text-white">{persona.name}</h3>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300">
+                        AI Recruiter
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-purple-600 dark:text-purple-300">{persona.roleTitle}</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{persona.companyContext}</p>
+                  </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setIsTestingVoice(true);
+                    speakText(
+                      `Halo, saya ${persona.name}. Mari kita mulai simulasi wawancara kerja dengan santai dan percaya diri.`,
+                      () => { setIsTestingVoice(false); }
+                    );
+                  }}
+                  disabled={isTestingVoice || isAiSpeaking}
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
+                    isTestingVoice
+                      ? 'bg-purple-600 text-white border-purple-500 animate-pulse'
+                      : isDark
+                        ? 'bg-slate-900/80 border-slate-700 text-purple-300 hover:bg-slate-900'
+                        : 'bg-white border-purple-200 text-purple-700 hover:bg-purple-100'
+                  }`}
+                >
+                  <Volume2 className="w-4 h-4" />
+                  <span>{isTestingVoice ? 'Memutar Suara...' : 'Tes Suara HRD'}</span>
+                </button>
               </div>
 
               {/* Quick Guidance Box */}
@@ -1280,6 +1384,37 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
               </div>
             )}
 
+            {/* Friendly guidance / mic / browser fallback notices */}
+            {micPermissionBlocked && (
+              <div className="w-full max-w-xl bg-rose-500/15 border border-rose-500/40 rounded-2xl p-3 my-2 relative z-10 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-rose-200">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>Izin mikrofon diblokir browser. Izinkan mikrofon atau gunakan Mode Ketik untuk menjawab.</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsKeyboardMode(true)}
+                  className="px-3 py-1.5 rounded-xl bg-rose-500 text-white font-bold text-[11px] shrink-0"
+                >
+                  Gunakan Mode Ketik
+                </button>
+              </div>
+            )}
+
+            {!speechRecognitionSupported && !micPermissionBlocked && (
+              <div className="w-full max-w-xl bg-amber-500/15 border border-amber-500/40 rounded-2xl p-2.5 my-2 relative z-10 flex items-center gap-2 text-xs text-amber-200">
+                <Keyboard className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>Browser ini belum mendukung pengenalan suara otomatis. Silakan ketik jawaban Anda di kolom bawah.</span>
+              </div>
+            )}
+
+            {isEvaluatingPostCall && (
+              <div className="w-full max-w-xl bg-purple-500/20 border border-purple-400/40 rounded-2xl p-3 my-2 relative z-10 flex items-center justify-center gap-2 text-xs font-bold text-purple-100 animate-pulse">
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                <span>HRD sedang menyusun laporan evaluasi &amp; skor kelulusan Anda...</span>
+              </div>
+            )}
+
             {/* Friendly guidance hint */}
             <div className="w-full max-w-md text-center pt-2 relative z-10">
               <p className="text-[11px] text-slate-400 font-medium">
@@ -1444,7 +1579,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
           </div>
 
           {/* Feedback & Improvement Notes */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             
             {/* Strengths */}
             <div className={`border rounded-2xl p-4 space-y-2 ${
@@ -1464,7 +1599,28 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
               </ul>
             </div>
 
-            {/* Weaknesses & Actionable Feedback */}
+            {/* Weaknesses */}
+            <div className={`border rounded-2xl p-4 space-y-2 ${
+              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+            }`}>
+              <h4 className="text-xs font-black text-rose-600 dark:text-rose-400 flex items-center gap-1.5 uppercase">
+                <AlertTriangle className="w-4 h-4" />
+                <span>Area yang Perlu Ditingkatkan:</span>
+              </h4>
+              <ul className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+                {(aiEvaluation.weaknesses && aiEvaluation.weaknesses.length > 0
+                  ? aiEvaluation.weaknesses
+                  : ['Perlu memperbanyak contoh pengalaman praktik nyata menggunakan metode STAR.']
+                ).map((wk, i) => (
+                  <li key={i} className="flex items-start gap-1.5">
+                    <span className="text-rose-500 font-bold">•</span>
+                    <span>{wk}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Actionable Feedback */}
             <div className={`border rounded-2xl p-4 space-y-2 ${
               isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
             }`}>
