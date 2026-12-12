@@ -48,11 +48,33 @@ export function getPersonalizedGreeting(
   };
   const division = divisionMap[persona.id] || 'tim rekrutmen';
 
-  if (style === 'strict') {
-    return `Selamat ${timeOfDay}${nameCall}. Saya ${persona.name} dari ${division}. Kita akan langsung masuk ke ${sessionLabel} hari ini. Sebelum kita mulai, suara saya terdengar jelas di sana?`;
-  }
+  const strictVariants = [
+    `Selamat ${timeOfDay}${nameCall}. Saya ${persona.name} dari ${division}. Kita langsung mulai ${sessionLabel} hari ini ya. Suara saya terdengar jelas di sana?`,
+    `Halo selamat ${timeOfDay}${nameCall}, saya ${persona.name} dari ${division}. Terima kasih sudah tepat waktu untuk ${sessionLabel}. Sebelum saya ajukan pertanyaan pertama, audio saya sudah cukup jelas?`,
+    `Selamat ${timeOfDay}${nameCall}. Dengan ${persona.name} dari ${division}. Kita manfaatkan waktu sebaik mungkin untuk ${sessionLabel} ini. Apakah suara saya masuk dengan jelas?`
+  ];
 
-  return `Halo, selamat ${timeOfDay}${nameCall}. Perkenalkan saya ${persona.name} dari ${division}. Terima kasih sudah hadir tepat waktu untuk ${sessionLabel} hari ini. Sebelum masuk ke pertanyaan inti, suara saya terdengar jelas dan bagaimana kabarnya hari ini?`;
+  const professionalVariants = [
+    `Halo, selamat ${timeOfDay}${nameCall}. Perkenalkan saya ${persona.name} dari ${division}. Terima kasih sudah hadir tepat waktu untuk ${sessionLabel} hari ini. Sebelum masuk ke pertanyaan inti, suara saya terdengar jelas dan bagaimana kabarnya hari ini?`,
+    `Selamat ${timeOfDay}${nameCall}. Saya ${persona.name} dari ${division} yang akan memandu ${sessionLabel} hari ini. Apa kabar, dan apakah suara saya sudah terdengar jelas di tempat Anda?`,
+    `Halo, selamat ${timeOfDay}${nameCall}, saya ${persona.name} dari ${division}. Senang bisa terhubung untuk ${sessionLabel} hari ini. Sebelum kita mulai ngobrol soal pengalaman Anda, gimana kabarnya dan suara saya jelas ya?`
+  ];
+
+  const pool = style === 'strict' ? strictVariants : professionalVariants;
+  let lastIdx = -1;
+  try {
+    const raw = localStorage.getItem('siapkerja_last_greeting_idx');
+    if (raw !== null) lastIdx = parseInt(raw, 10);
+  } catch (_) {}
+
+  const candidateIndices = pool.map((_, idx) => idx).filter(idx => idx !== lastIdx);
+  const chosenIdx = candidateIndices[Math.floor(Math.random() * candidateIndices.length)] ?? 0;
+
+  try {
+    localStorage.setItem('siapkerja_last_greeting_idx', String(chosenIdx));
+  } catch (_) {}
+
+  return pool[chosenIdx];
 }
 
 export function getRealisticClosing(
@@ -137,6 +159,8 @@ export interface InterviewQuestionItem {
   expectedKeywords: string[];
   followUpPrompt: string;
   idealAnswer: string;
+  themeGoal?: string;
+  encourageFollowUp?: boolean;
 }
 
 export const interviewQuestionsBank: Record<TargetRole, InterviewQuestionItem[]> = {
@@ -510,106 +534,505 @@ export const interviewQuestionsBank: Record<TargetRole, InterviewQuestionItem[]>
   ]
 };
 
-export const hrdCoreQuestions: InterviewQuestionItem[] = [
-  {
-    id: 'hrd-1',
-    role: 'operator',
-    question: 'Silakan perkenalkan diri Anda secara singkat, ceritakan asal sekolah, jurusan, kegiatan utama saat PKL, serta alasan Anda melamar posisi ini.',
-    interviewerPersona: 'HRD Industri Manufaktur',
-    expectedKeywords: ['nama', 'smk', 'jurusan', 'pkl', 'pengalaman', 'melamar', 'posisi'],
-    followUpPrompt: 'Selama PKL kemarin, bagian mana yang paling sering Anda tangani langsung dan berapa lama durasinya?',
-    idealAnswer: 'Saya lulusan SMK jurusan Teknik Mesin. Selama PKL 6 bulan di bengkel perakitan, saya membantu pengecekan komponen dan penyiapan alat sesuai SOP. Saya melamar posisi ini karena sesuai kompetensi saya dan ingin berkarier di industri manufaktur.'
-  },
-  {
-    id: 'hrd-2',
-    role: 'operator',
-    question: 'Setiap orang punya kelebihan dan kekurangan. Selain hal positif, apa satu kelemahan terbesar diri Anda yang pernah memengaruhi aktivitas kerja atau belajar, dan langkah nyata apa yang Anda lakukan untuk memperbaikinya?',
-    interviewerPersona: 'HRD Industri Manufaktur',
-    expectedKeywords: ['kelemahan', 'kekurangan', 'perbaiki', 'belajar', 'catatan', 'evaluasi'],
-    followUpPrompt: 'Boleh ceritakan satu contoh waktu kelemahan itu muncul saat PKL atau di sekolah?',
-    idealAnswer: 'Kelemahan saya dulu adalah kadang terlalu terburu-buru saat mengerjakan target yang menumpuk sehingga perlu cek ulang. Untuk memperbaikinya, sekarang saya membiasakan diri membuat urutan checklist dan melakukan pengecekan dua kali sebelum menyerahkan hasil kerja.'
-  },
-  {
-    id: 'hrd-3',
-    role: 'operator',
-    question: 'Ceritakan satu pengalaman nyata saat PKL atau praktik di sekolah ketika Anda pernah melakukan kesalahan, ditegur pembimbing, atau menghadapi perbedaan pendapat di tim. Bagaimana cara Anda menyelesaikannya?',
-    interviewerPersona: 'HRD Industri Manufaktur',
-    expectedKeywords: ['kesalahan', 'ditegur', 'perbaiki', 'tanggung jawab', 'solusi', 'tim', 'maaf'],
-    followUpPrompt: 'Apa pelajaran terpenting yang Anda ambil supaya kejadian itu tidak terulang?',
-    idealAnswer: 'Saat awal PKL, saya pernah salah mencatat kode part karena kurang teliti membaca label. Begitu ditegur pembimbing, saya langsung mengakui kelalaian, meminta maaf, mengecek ulang rak bersama senior, dan sejak itu selalu mencocokkan kode dua kali sebelum input.'
-  },
-  {
-    id: 'hrd-4',
-    role: 'operator',
-    question: 'Untuk kerja di lini pabrik, kondisi fisik dan kesehatan sangat dicek saat Medical Check-Up. Bagaimana kondisi mata Anda apakah memakai kacamata atau ada buta warna, apakah ada riwayat patah tulang atau sakit berat, dan apakah Anda siap berdiri penuh selama 8 jam kerja?',
-    interviewerPersona: 'HRD Industri Manufaktur',
-    expectedKeywords: ['sehat', 'mata', 'buta warna', 'mcu', 'berdiri', 'fisik', 'siap'],
-    followUpPrompt: 'Kalau pola tidur saat masuk shift malam nanti, bagaimana cara Anda mengaturnya?',
-    idealAnswer: 'Alhamdulillah kondisi fisik saya sehat, tidak buta warna, tidak ada riwayat patah tulang atau penyakit berat, dan tinggi serta berat badan saya proporsional. Saya juga rutin menjaga kebugaran sehingga siap bekerja berdiri selama satu shift penuh.'
-  },
-  {
-    id: 'hrd-5',
-    role: 'operator',
-    question: 'Pabrik kami menerapkan sistem kerja kontrak PKWT, 3 shift termasuk shift malam, lembur bila produksi tinggi, serta penempatan sesuai kebutuhan pabrik. Apakah orang tua mengizinkan dan apakah Anda punya rencana kuliah dalam 1 sampai 2 tahun ke depan?',
-    interviewerPersona: 'HRD Industri Manufaktur',
-    expectedKeywords: ['izin', 'orang tua', 'kontrak', 'shift', 'lembur', 'fokus kerja', 'tidak kuliah'],
-    followUpPrompt: 'Jika sewaktu-waktu ditempatkan di area produksi yang berbeda dari jurusan Anda, apakah Anda bersedia?',
-    idealAnswer: 'Orang tua saya sudah memberi izin penuh untuk bekerja sistem shift maupun kontrak di kawasan industri. Saat ini fokus utama saya adalah bekerja penuh waktu dan membangun pengalaman industri, sehingga belum berencana kuliah dalam waktu dekat.'
-  },
-  {
-    id: 'hrd-6',
-    role: 'operator',
-    question: 'Apa yang sudah Anda ketahui tentang bidang industri dan produk perusahaan yang Anda tuju, serta alasan konkret mengapa perusahaan sebaiknya memilih Anda dibanding pelamar SMK lainnya?',
-    interviewerPersona: 'HRD Industri Manufaktur',
-    expectedKeywords: ['produk', 'perusahaan', 'kualitas', 'disiplin', 'cepat belajar', 'kontribusi'],
-    followUpPrompt: 'Komitmen kehadiran seperti apa yang berani Anda janjikan selama masa kontrak pertama?',
-    idealAnswer: 'Saya mengetahui perusahaan ini bergerak di manufaktur komponen presisi dengan standar mutu dan keselamatan ketat. Keunggulan saya adalah sudah terbiasa dengan ritme bengkel, cepat beradaptasi dengan SOP baru, dan berkomitmen menjaga kehadiran penuh tanpa bolos.'
-  },
-  {
-    id: 'hrd-7',
-    role: 'operator',
-    question: 'Baik, pertanyaan dari saya sudah hampir selesai. Sebelum kita tutup sesi wawancara ini, apakah ada yang ingin Anda tanyakan kepada saya mengenai pekerjaan atau proses seleksi selanjutnya?',
-    interviewerPersona: 'HRD Industri Manufaktur',
-    expectedKeywords: ['tanya', 'pelatihan', 'proses', 'tahapan', 'mcu', 'kriteria'],
-    followUpPrompt: 'Baik, pertanyaan yang bagus.',
-    idealAnswer: 'Terima kasih Pak/Bu. Saya ingin menanyakan berapa lama perkiraan proses pengumuman hasil wawancara ini menuju tahap tes berikutnya atau Medical Check-Up, dan bekal apa yang perlu disiapkan jika nanti diterima bekerja?'
+export const hrdTopicPools: Record<
+  'intro' | 'weakness' | 'star_conflict' | 'physical_mcu' | 'contract_shift' | 'motivation' | 'qa_closing',
+  InterviewQuestionItem[]
+> = {
+  intro: [
+    {
+      id: 'hrd-intro-1',
+      role: 'operator',
+      themeGoal: 'Perkenalan diri singkat, latar belakang jurusan SMK, pengalaman PKL paling utama, dan alasan melamar',
+      encourageFollowUp: true,
+      question: 'Boleh silakan perkenalkan diri Anda secara singkat, ceritakan asal sekolah, jurusan, pengalaman PKL kemarin, serta alasan Anda melamar posisi ini.',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['nama', 'smk', 'jurusan', 'pkl', 'pengalaman', 'melamar', 'posisi'],
+      followUpPrompt: 'Selama PKL kemarin, bagian mana yang paling sering Anda tangani langsung dan berapa lama durasinya?',
+      idealAnswer: 'Saya lulusan SMK jurusan Teknik Mesin. Selama PKL 6 bulan di bengkel perakitan, saya membantu pengecekan komponen dan penyiapan alat sesuai SOP. Saya melamar posisi ini karena sesuai kompetensi saya.'
+    },
+    {
+      id: 'hrd-intro-2',
+      role: 'operator',
+      themeGoal: 'Perkenalan diri dan cerita aktivitas praktik/PKL paling berkesan yang melatih kesiapan kerja pabrik',
+      encourageFollowUp: true,
+      question: 'Silakan perkenalkan diri Anda, lalu ceritakan keseharian tugas Anda saat PKL atau praktik bengkel sekolah yang menurut Anda paling melatih kesiapan kerja.',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['nama', 'smk', 'pkl', 'bengkel', 'praktik', 'tugas'],
+      followUpPrompt: 'Peralatan atau mesin apa saja yang paling sering Anda pegang di tempat PKL itu?',
+      idealAnswer: 'Nama saya Ahmad dari SMK jurusan Elektronika. Saat PKL saya rutin membantu pengecekan panel dan pencatatan harian di bawah bimbingan teknisi senior.'
+    },
+    {
+      id: 'hrd-intro-3',
+      role: 'operator',
+      themeGoal: 'Perkenalan diri, kesiapan transisi dari lingkungan sekolah ke ritme pabrik, dan minat pada posisi dilamar',
+      encourageFollowUp: true,
+      question: 'Silakan perkenalkan diri Anda terlebih dahulu, dan ceritakan apa yang membuat Anda merasa siap beradaptasi dari suasana sekolah SMK ke lingkungan kerja pabrik.',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['nama', 'smk', 'adaptasi', 'pkl', 'disiplin', 'siap'],
+      followUpPrompt: 'Perbedaan paling terasa antara praktik di sekolah dengan tempat PKL Anda kemarin apa?',
+      idealAnswer: 'Saya lulusan SMK Otomotif. Saat PKL 6 bulan saya sudah merasakan aturan jam masuk ketat dan target harian bengkel sehingga siap masuk ke ritme kerja pabrik.'
+    }
+  ],
+  weakness: [
+    {
+      id: 'hrd-weak-1',
+      role: 'operator',
+      themeGoal: 'Kelebihan dan satu kelemahan terbesar kandidat serta langkah konkret perbaikannya',
+      encourageFollowUp: true,
+      question: 'Setiap orang pasti punya sisi kurang. Selain kelebihan Anda, apa satu kelemahan diri yang pernah memengaruhi kerja atau belajar, dan usaha nyata apa yang Anda lakukan untuk mengatasinya?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['kelemahan', 'kekurangan', 'perbaiki', 'belajar', 'checklist', 'evaluasi'],
+      followUpPrompt: 'Kapan terakhir kali kelemahan itu muncul dan bagaimana Anda mengendalikannya?',
+      idealAnswer: 'Dulu saya kadang terburu-buru saat target mepet. Untuk mengatasinya, saya membiasakan diri membuat urutan checklist dan melakukan cek ulang dua kali sebelum menyerahkan hasil kerja.'
+    },
+    {
+      id: 'hrd-weak-2',
+      role: 'operator',
+      themeGoal: 'Hal yang paling sering dikoreksi pembimbing PKL atau guru bengkel serta perkembangan kandidat',
+      encourageFollowUp: true,
+      question: 'Kalau saya tanya ke pembimbing PKL atau guru bengkel Anda, kebiasaan atau kekurangan apa yang paling sering mereka ingatkan ke Anda untuk diperbaiki?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['dikoreksi', 'diingatkan', 'pembimbing', 'perbaiki', 'teliti', 'komunikasi'],
+      followUpPrompt: 'Setelah diingatkan seperti itu, perubahan konkret apa yang sudah Anda terapkan?',
+      idealAnswer: 'Pembimbing PKL dulu mengingatkan saya agar lebih cepat melaporkan jika ada alat kurang lengkap sebelum mulai kerja. Sejak itu saya selalu mengecek kelengkapan tool 10 menit sebelum shift dimulai.'
+    },
+    {
+      id: 'hrd-weak-3',
+      role: 'operator',
+      themeGoal: 'Kebiasaan atau keterampilan kerja yang saat ini masih terus dilatih agar siap di level industri',
+      encourageFollowUp: true,
+      question: 'Selain hal yang sudah Anda kuasai, kebiasaan kerja apa yang menurut Anda masih perlu terus Anda latih supaya benar-benar siap bekerja di pabrik?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['latih', 'tingkatkan', 'fokus', 'kecepatan', 'teliti', 'belajar'],
+      followUpPrompt: 'Cara konkret apa yang sedang Anda lakukan sekarang untuk melatih hal itu?',
+      idealAnswer: 'Saya masih terus melatih konsistensi kecepatan kerja saat menghadapi tugas berulang agar tidak mudah turun konsentrasinya di jam akhir.'
+    }
+  ],
+  star_conflict: [
+    {
+      id: 'hrd-star-1',
+      role: 'operator',
+      themeGoal: 'Pengalaman nyata melakukan kesalahan atau ditegur atasan/pembimbing (Behavioral STAR)',
+      encourageFollowUp: true,
+      question: 'Ceritakan satu pengalaman nyata saat PKL atau di sekolah ketika Anda pernah melakukan kesalahan kerja atau ditegur pembimbing. Apa yang terjadi dan bagaimana Anda menyelesaikannya?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['kesalahan', 'ditegur', 'perbaiki', 'tanggung jawab', 'solusi', 'maaf'],
+      followUpPrompt: 'Reaksi pembimbing waktu itu bagaimana setelah Anda memperbaikinya?',
+      idealAnswer: 'Saat awal PKL saya pernah salah membaca ukuran kunci. Saya langsung mengaku, meminta maaf, mengganti dengan ukuran yang sesuai, dan mengecek ulang bersama senior.'
+    },
+    {
+      id: 'hrd-star-2',
+      role: 'operator',
+      themeGoal: 'Pengalaman menghadapi perbedaan pendapat atau rekan tim yang kurang kooperatif (Behavioral STAR)',
+      encourageFollowUp: true,
+      question: 'Pernahkah Anda mengalami perbedaan pendapat dengan teman satu tim atau ada rekan yang kerjanya lambat saat praktik kelompok atau PKL? Bagaimana cara Anda menanganinya?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['komunikasi', 'diskusi', 'tim', 'bantu', 'sepakat', 'lapor'],
+      followUpPrompt: 'Akhirnya pembagian tugas di tim Anda waktu itu diselesaikan seperti apa?',
+      idealAnswer: 'Pernah saat tugas perakitan kelompok. Saya mengajak rekan berdiskusi tenang membagi ulang bagian kerja sesuai kemampuan masing-masing sehingga target tetap selesai tepat waktu.'
+    },
+    {
+      id: 'hrd-star-3',
+      role: 'operator',
+      themeGoal: 'Pengalaman bekerja di bawah tekanan waktu atau target mepet saat praktik/PKL (Behavioral STAR)',
+      encourageFollowUp: true,
+      question: 'Coba ceritakan situasi paling sibuk atau mepet target yang pernah Anda alami saat PKL atau ujian praktik. Bagaimana Anda mengatur langkah supaya hasilnya tidak berantakan?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['target', 'prioritas', 'tenang', 'cek', 'rapi', 'tepat waktu'],
+      followUpPrompt: 'Pada momen itu, bagian mana yang paling berisiko salah dan bagaimana Anda mencegahnya?',
+      idealAnswer: 'Saat ujian praktik dengan batas waktu ketat, saya menyusun alat berurutan sesuai langkah SOP dulu agar tidak bolak-balik mencari kunci, lalu menyisakan 5 menit untuk cek akhir.'
+    }
+  ],
+  physical_mcu: [
+    {
+      id: 'hrd-mcu-1',
+      role: 'operator',
+      themeGoal: 'Screening kesehatan MCU: mata minus/buta warna, riwayat sakit/patah tulang, dan berdiri 8 jam',
+      encourageFollowUp: false,
+      question: 'Untuk kerja di lini pabrik, kondisi fisik dicek ketat saat Medical Check-Up. Bagaimana kondisi mata Anda apakah berkacamata atau buta warna, ada riwayat patah tulang atau sakit berat, dan siapkah berdiri 8 jam penuh?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['sehat', 'mata', 'buta warna', 'mcu', 'berdiri', 'fisik', 'siap'],
+      followUpPrompt: 'Apakah Anda punya alergi debu, oli, atau suara bising di area produksi?',
+      idealAnswer: 'Kondisi fisik saya sehat, tidak berkacamata maupun buta warna, tidak ada riwayat patah tulang atau sakit berat, dan siap berdiri penuh 8 jam.'
+    },
+    {
+      id: 'hrd-mcu-2',
+      role: 'operator',
+      themeGoal: 'Ketahanan fisik kerja berdiri 8 jam, pola tidur shift malam, dan riwayat kesehatan MCU',
+      encourageFollowUp: false,
+      question: 'Kerja pabrik menuntut berdiri selama satu shift penuh dan masuk shift malam secara bergiliran. Bagaimana kondisi kesehatan Anda untuk MCU serta cara mengatur jam tidur agar tidak mengantuk di line?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['shift malam', 'tidur', 'berdiri', 'stamina', 'olahraga', 'sehat'],
+      followUpPrompt: 'Selama ini kalau malam hari Anda biasanya tidur jam berapa?',
+      idealAnswer: 'Saya siap berdiri penuh dan menjaga pola istirahat teratur di siang hari ketika mendapat jadwal shift malam, serta rutin berolahraga menjaga stamina.'
+    },
+    {
+      id: 'hrd-mcu-3',
+      role: 'operator',
+      themeGoal: 'Kesiapan menghadapi kebisingan pabrik, suhu non-AC, lembur, dan syarat kesehatan MCU',
+      encourageFollowUp: false,
+      question: 'Area pabrik cukup bising, tidak ber-AC, dan sering ada lembur ketika produksi padat. Apakah kondisi fisik dan kesehatan mata maupun pernapasan Anda aman untuk kondisi kerja seperti itu?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['siap', 'bising', 'apd', 'lembur', 'sehat', 'pernapasan'],
+      followUpPrompt: 'Apakah Anda terbiasa memakai APD lengkap seperti safety shoes dan earplug seharian?',
+      idealAnswer: 'Saya sangat siap dan kondisi pernapasan serta mata saya sehat. Saya juga terbiasa memakai perlengkapan safety saat praktik di bengkel sekolah dan PKL.'
+    }
+  ],
+  contract_shift: [
+    {
+      id: 'hrd-contract-1',
+      role: 'operator',
+      themeGoal: 'Komitmen kontrak PKWT, kerja 3 shift/lembur, izin orang tua, dan rencana kuliah dalam 1-2 tahun',
+      encourageFollowUp: true,
+      question: 'Pabrik kami menerapkan sistem kontrak PKWT, 3 shift, serta penempatan sesuai kebutuhan produksi. Apakah orang tua mengizinkan dan apakah Anda berencana kuliah dalam 1 sampai 2 tahun ke depan?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['izin', 'orang tua', 'kontrak', 'shift', 'fokus kerja', 'tidak kuliah'],
+      followUpPrompt: 'Jika ditempatkan di departemen atau cabang pabrik yang agak jauh dari rumah, bagaimana rencana transportasi atau tempat tinggal Anda?',
+      idealAnswer: 'Orang tua sudah mengizinkan penuh bekerja sistem kontrak dan shift. Saat ini saya fokus penuh bekerja untuk mencari pengalaman dan membantu keluarga, belum berencana kuliah.'
+    },
+    {
+      id: 'hrd-contract-2',
+      role: 'operator',
+      themeGoal: 'Kesiapan ditempatkan di posisi lintas jurusan, kerja kontrak PKWT, dan kesepakatan keluarga',
+      encourageFollowUp: true,
+      question: 'Jika hasil tes menempatkan Anda di bagian yang sedikit berbeda dari jurusan SMK Anda dengan sistem kontrak PKWT dan 3 shift, apakah Anda dan keluarga siap menerimanya?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['siap', 'bersedia', 'keluarga', 'belajar', 'kontrak', 'shift'],
+      followUpPrompt: 'Bagaimana jika suatu waktu ada lembur mendadak di akhir pekan karena target ekspor?',
+      idealAnswer: 'Saya dan orang tua siap menerimanya. Bagi saya yang penting bekerja dengan jujur, cepat belajar SOP baru, dan menjaga kehadiran penuh.'
+    },
+    {
+      id: 'hrd-contract-3',
+      role: 'operator',
+      themeGoal: 'Rencana karier 1-2 tahun, komitmen zero absen selama masa kontrak, dan rencana kuliah/wirausaha',
+      encourageFollowUp: true,
+      question: 'Selama masa kontrak 1 sampai 2 tahun pertama, apa rencana pribadi Anda—apakah fokus penuh bekerja atau ada rencana kuliah, serta bagaimana komitmen Anda terhadap kehadiran kerja?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['fokus kerja', 'zero absen', 'kontrak', 'tepat waktu', 'disiplin'],
+      followUpPrompt: 'Kalau rumah Anda jaraknya cukup jauh, bagaimana Anda memastikan tidak pernah terlambat di shift pagi?',
+      idealAnswer: 'Dalam 1 sampai 2 tahun ke depan saya fokus bekerja penuh dan belum berencana kuliah. Saya berkomitmen menjaga kehadiran 100% dan berangkat lebih awal agar tidak terlambat.'
+    }
+  ],
+  motivation: [
+    {
+      id: 'hrd-motiv-1',
+      role: 'operator',
+      themeGoal: 'Pengetahuan tentang industri/produk perusahaan tujuan dan nilai tambah pelamar dibanding kandidat SMK lain',
+      encourageFollowUp: false,
+      question: 'Apa yang sudah Anda ketahui tentang bidang produksi perusahaan yang Anda tuju, dan alasan kuat apa yang membuat Anda layak dipilih dibanding lulusan SMK lainnya?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['produk', 'perusahaan', 'kualitas', 'disiplin', 'cepat belajar', 'kontribusi'],
+      followUpPrompt: 'Target pribadi apa yang ingin Anda capai di tahun pertama bekerja?',
+      idealAnswer: 'Saya tahu perusahaan ini memproduksi komponen dengan standar kualitas ketat. Nilai tambah saya adalah pengalaman bengkel/PKL, kesiapan fisik, dan kedisiplinan kerja tinggi.'
+    },
+    {
+      id: 'hrd-motiv-2',
+      role: 'operator',
+      themeGoal: 'Motivasi utama melamar di sektor manufaktur dan kesiapan berkontribusi di masa kontrak awal',
+      encourageFollowUp: false,
+      question: 'Mengapa Anda memilih melamar di industri manufaktur dibanding bidang lain, dan kontribusi nyata apa yang siap Anda tunjukkan di 3 bulan pertama masa percobaan?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['manufaktur', 'belajar', 'sop', 'target', 'masa percobaan', 'disiplin'],
+      followUpPrompt: 'Hal apa yang paling Anda sukai dari pekerjaan di lingkungan produksi?',
+      idealAnswer: 'Saya tertarik di manufaktur karena jenjang belajarnya jelas dan sesuai jurusan SMK saya. Di 3 bulan awal saya siap cepat menguasai SOP dan menjaga nol kesalahan kerja.'
+    },
+    {
+      id: 'hrd-motiv-3',
+      role: 'operator',
+      themeGoal: 'Alasan memilih perusahaan target dan gambaran kesiapan bersaing secara profesional',
+      encourageFollowUp: false,
+      question: 'Banyak pelamar SMK dengan nilai ijazah yang mirip. Menurut Anda, sikap atau kemampuan apa pada diri Anda yang paling dibutuhkan oleh tim produksi kami saat ini?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['sikap', 'jujur', 'teliti', 'siap kerja', 'komitmen', 'tim'],
+      followUpPrompt: 'Bisa beri satu contoh saat sikap itu membantu tim Anda berhasil?',
+      idealAnswer: 'Selain keterampilan praktik, keunggulan saya ada pada ketelitian dan kemauan menerima masukan dengan cepat tanpa membantah.'
+    }
+  ],
+  qa_closing: [
+    {
+      id: 'hrd-qa-1',
+      role: 'operator',
+      themeGoal: 'Kesempatan kandidat bertanya balik kepada HRD sebelum wawancara ditutup',
+      encourageFollowUp: false,
+      question: 'Baik, pertanyaan dari saya sudah cukup. Sebelum saya tutup sesi hari ini, apakah ada yang ingin Anda tanyakan seputar pekerjaan atau proses seleksi selanjutnya?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['tanya', 'pelatihan', 'proses', 'tahapan', 'mcu', 'kriteria'],
+      followUpPrompt: 'Silakan kalau masih ada hal yang belum jelas.',
+      idealAnswer: 'Terima kasih Pak/Bu. Saya ingin menanyakan berapa lama proses informasi tahap lanjutan atau MCU setelah wawancara ini, serta hal apa yang perlu dipersiapkan.'
+    },
+    {
+      id: 'hrd-qa-2',
+      role: 'operator',
+      themeGoal: 'Kesempatan tanya balik kandidat mengenai budaya kerja, training awal, atau tahapan rekrutmen',
+      encourageFollowUp: false,
+      question: 'Dari sisi saya sudah cukup jelas. Sekarang giliran Anda—ada hal yang mau ditanyakan mengenai ritme kerja, masa orientasi, atau kelanjutan seleksi?',
+      interviewerPersona: 'HRD Industri Manufaktur',
+      expectedKeywords: ['tanya', 'orientasi', 'training', 'shift', 'seleksi'],
+      followUpPrompt: 'Ada lagi yang ingin Anda tanyakan?',
+      idealAnswer: 'Terima kasih atas kesempatannya. Boleh saya tahu bagaimana sistem pelatihan awal bagi karyawan baru agar cepat menyesuaikan diri dengan target line?'
+    }
+  ]
+};
+
+export const roleCaseStudyPools: Record<TargetRole, InterviewQuestionItem[]> = {
+  operator: [
+    {
+      id: 'case-op-1',
+      role: 'operator',
+      themeGoal: 'Studi kasus operator: mesin berbunyi aneh atau andon menyala merah & batasan wewenang perbaikan',
+      encourageFollowUp: true,
+      question: 'Misalkan di tengah shift malam, mesin yang Anda operasikan tiba-tiba berbunyi kasar dan lampu andon menyala merah, padahal target tinggal sedikit lagi. Apa yang Anda lakukan dan kenapa tidak boleh dibongkar sendiri?',
+      interviewerPersona: 'Bapak Hendra (Senior HRD Industri Otomotif)',
+      expectedKeywords: ['stop', 'matikan', 'lapor', 'leader', 'andon', 'maintenance', 'k3'],
+      followUpPrompt: 'Sambil menunggu teknisi maintenance datang, apa yang Anda lakukan di stasiun kerja Anda?',
+      idealAnswer: 'Saya segera menekan tombol stop/andon untuk mencegah kerusakan lebih parah atau kecelakaan kerja, lalu melapor ke Leader. Saya tidak membongkarnya sendiri karena perbaikan mesin wewenang teknisi sesuai SOP K3.'
+    },
+    {
+      id: 'case-op-2',
+      role: 'operator',
+      themeGoal: 'Studi kasus operator: rekan kerja mengajak melepas sarung tangan/APD supaya gerak lebih cepat',
+      encourageFollowUp: true,
+      question: 'Jika di line ada rekan kerja yang mengajak Anda melepas sarung tangan atau mem-bypass sensor pengaman supaya gerakan lebih cepat mengejar target, bagaimana sikap Anda?',
+      interviewerPersona: 'Bapak Hendra (Senior HRD Industri Otomotif)',
+      expectedKeywords: ['tolak', 'apd', 'keselamatan', 'k3', 'sop', 'ingatkan', 'lapor'],
+      followUpPrompt: 'Kalau rekan Anda malah tersinggung waktu Anda ingatkan, bagaimana cara Anda menyampaikannya?',
+      idealAnswer: 'Saya tetap menolak dengan sopan dan tetap memakai APD sesuai SOP. Keselamatan kerja jauh lebih penting daripada kecepatan sesaat karena kecelakaan bisa menghentikan seluruh line.'
+    },
+    {
+      id: 'case-op-3',
+      role: 'operator',
+      themeGoal: 'Studi kasus operator: part terjatuh ke lantai atau ada baut kendor di line perakitan',
+      encourageFollowUp: true,
+      question: 'Seandainya saat bekerja cepat di line perakitan, ada satu komponen yang tidak sengaja terjatuh ke lantai sementara line terus berjalan. Apakah langsung Anda pasang lagi atau bagaimana prosedurnya?',
+      interviewerPersona: 'Bapak Hendra (Senior HRD Industri Otomotif)',
+      expectedKeywords: ['jangan dipasang', 'pisahkan', 'cek', 'lapor', 'leader', 'ng', 'kualitas'],
+      followUpPrompt: 'Mengapa komponen jatuh tidak boleh langsung dipasang meskipun kelihatannya tidak lecet?',
+      idealAnswer: 'Tidak boleh langsung dipasang. Komponen yang jatuh harus dipisahkan ke kotak penandaan untuk diperiksa ulang atau dilaporkan ke Leader/QC karena dikhawatirkan mengalami retak mikro atau cacat presisi.'
+    }
+  ],
+  qc: [
+    {
+      id: 'case-qc-1',
+      role: 'qc',
+      themeGoal: 'Studi kasus QC: tekanan bagian produksi untuk meloloskan barang NG/reject saat kejar pengiriman',
+      encourageFollowUp: true,
+      question: 'Kalau Anda menemukan satu batch barang di luar batas toleransi, tapi Supervisor Produksi mendesak supaya diloloskan dulu karena truk pengiriman sudah menunggu, apa keputusan Anda?',
+      interviewerPersona: 'Ibu Ratna (QA & Quality Control Manager)',
+      expectedKeywords: ['tegas', 'hold', 'tolak', 'data', 'sop', 'lapor', 'tidak kompromi'],
+      followUpPrompt: 'Bagaimana cara Anda berkomunikasi dengan Supervisor tersebut supaya tetap profesional tanpa memicu keributan?',
+      idealAnswer: 'Saya tetap menahan (HOLD) batch tersebut dengan label status NG dan menyampaikan data pengukuran objektif ke atasan QC serta Supervisor Produksi secara sopan dan tegas.'
+    },
+    {
+      id: 'case-qc-2',
+      role: 'qc',
+      themeGoal: 'Studi kasus QC: selisih pembacaan alat ukur atau keraguan batas cacat visual (limit sample)',
+      encourageFollowUp: true,
+      question: 'Saat melakukan patrol check, Anda menemukan goresan tipis di permukaan produk yang posisinya tepat di batas abu-abu antara OK dan NG. Langkah verifikasi apa yang Anda lakukan sebelum memutuskan?',
+      interviewerPersona: 'Ibu Ratna (QA & Quality Control Manager)',
+      expectedKeywords: ['limit sample', 'standar', 'cek ulang', 'leader', 'bandingkan', 'objektif'],
+      followUpPrompt: 'Bagaimana cara Anda memastikan penilaian antar-shift QC tetap seragam?',
+      idealAnswer: 'Saya akan membandingkannya langsung dengan limit sample resmi dan standar inspeksi tertulis, lalu mengonfirmasi ke Leader QC bila masih di area batas agar keputusan berbasis standar.'
+    },
+    {
+      id: 'case-qc-3',
+      role: 'qc',
+      themeGoal: 'Studi kasus QC: integritas pengisian check sheet dan deteksi kesalahan kalibrasi alat ukur',
+      encourageFollowUp: true,
+      question: 'Bayangkan suatu shift alat ukur jangka sorong yang Anda pakai ternyata titik nolnya bergeser setelah dipakai memeriksa 50 produk. Apa tindakan pertama Anda terhadap alat dan 50 produk tadi?',
+      interviewerPersona: 'Ibu Ratna (QA & Quality Control Manager)',
+      expectedKeywords: ['karantina', 'cek ulang', 'kalibrasi', 'lapor', 'jujur', '50 produk'],
+      followUpPrompt: 'Mengapa seluruh produk yang sudah sempat dicek harus diperiksa ulang?',
+      idealAnswer: 'Saya segera menghentikan pengukuran, melaporkan kondisi alat ke Leader untuk kalibrasi/ganti alat terkalibrasi, dan mengisolasi 50 produk sebelumnya untuk diukur ulang seluruhnya.'
+    }
+  ],
+  maintenance: [
+    {
+      id: 'case-maint-1',
+      role: 'maintenance',
+      themeGoal: 'Studi kasus Maintenance: prosedur isolasi energi LOTO sebelum memperbaiki panel atau mesin berputar',
+      encourageFollowUp: true,
+      question: 'Jika Anda diminta mengecek panel listrik mesin press yang tiba-tiba mati, jelaskan urutan prosedur keselamatan LOTO sebelum tangan Anda menyentuh kabel di dalam panel.',
+      interviewerPersona: 'Bapak Suryo (Chief Engineering & Maintenance Lead)',
+      expectedKeywords: ['loto', 'matikan', 'gembok', 'tag', 'multimeter', 'test before touch', 'nol'],
+      followUpPrompt: 'Mengapa pemasangan gembok dan tag wajib dilakukan walaupun area sekitar terlihat sepi?',
+      idealAnswer: 'Matikan sumber utama, pasang gembok (Lock) dan label peringatan (Tag) pada saklar, lalu lakukan pengukuran multimeter (test before touch) untuk memastikan tegangan benar-benar nol.'
+    },
+    {
+      id: 'case-maint-2',
+      role: 'maintenance',
+      themeGoal: 'Studi kasus Maintenance: dua mesin breakdown bersamaan di shift malam & penentuan prioritas',
+      encourageFollowUp: true,
+      question: 'Saat jaga shift malam, dua mesin mengalami gangguan bersamaan: satu mesin di jalur utama (bottleneck) dan satu mesin pendukung. Bagaimana Anda menentukan prioritas dan berkoordinasi?',
+      interviewerPersona: 'Bapak Suryo (Chief Engineering & Maintenance Lead)',
+      expectedKeywords: ['prioritas', 'bottleneck', 'keselamatan', 'koordinasi', 'foreman', 'downtime'],
+      followUpPrompt: 'Kapan Anda memutuskan untuk memanggil bantuan teknisi lain atau melapor ke atasan?',
+      idealAnswer: 'Saya memprioritaskan aspek keselamatan terlebih dahulu, lalu menangani mesin jalur utama (bottleneck) yang menghentikan aliran produksi sambil berkoordinasi dengan Foreman.'
+    },
+    {
+      id: 'case-maint-3',
+      role: 'maintenance',
+      themeGoal: 'Studi kasus Maintenance: analisa kerusakan berulang akibat kurang pelumasan atau kelalaian operator',
+      encourageFollowUp: true,
+      question: 'Misalkan sebuah motor konveyor sering panas berlebih (overheat) padahal baru diganti seminggu lalu. Langkah pengecekan bertahap apa yang Anda lakukan untuk mencari akar masalahnya?',
+      interviewerPersona: 'Bapak Suryo (Chief Engineering & Maintenance Lead)',
+      expectedKeywords: ['ampere', 'multimeter', 'bearing', 'pelumasan', 'beban', 'akar masalah'],
+      followUpPrompt: 'Bagaimana membedakan masalah overheat yang disebabkan kelistrikan vs beban mekanik?',
+      idealAnswer: 'Saya mengukur arus tiap fasa dengan tang ampere, memeriksa kondisi bearing dan pelumasan mekanik, mengecek kelurusan sabuk/kopel, serta memastikan tidak ada beban berlebih.'
+    }
+  ],
+  logistics: [
+    {
+      id: 'case-log-1',
+      role: 'logistics',
+      themeGoal: 'Studi kasus Logistik: selisih stok fisik dengan sistem WMS saat stock opname',
+      encourageFollowUp: true,
+      question: 'Saat melakukan stock opname mingguan, jumlah kardus fisik di rak berbeda 5 dus lebih sedikit dibanding data di sistem komputer. Langkah pelacakan apa yang pertama kali Anda lakukan?',
+      interviewerPersona: 'Bapak Anton (Warehouse & Supply Chain Lead)',
+      expectedKeywords: ['hitung ulang', 'mutasi', 'surat jalan', 'kartu stok', 'lapor', 'transparan'],
+      followUpPrompt: 'Bagaimana mencegah kesalahan penempatan barang atau salah catat di hari berikutnya?',
+      idealAnswer: 'Saya menghitung ulang fisik di rak dan area sekitar, memeriksa riwayat transaksi mutasi dan surat jalan keluar-masuk terakhir, lalu melaporkan temuan secara transparan ke Leader.'
+    },
+    {
+      id: 'case-log-2',
+      role: 'logistics',
+      themeGoal: 'Studi kasus Logistik: keterlambatan truk supplier saat line produksi butuh material dalam 15 menit',
+      encourageFollowUp: true,
+      question: 'Jika truk supplier terlambat datang padahal line perakitan akan kehabisan material tersebut dalam 15 menit, koordinasi dan langkah cepat apa yang Anda siapkan di gudang?',
+      interviewerPersona: 'Bapak Anton (Warehouse & Supply Chain Lead)',
+      expectedKeywords: ['koordinasi', 'fast track', 'leader', 'cek kualitas', 'prioritas', 'fifo'],
+      followUpPrompt: 'Bagaimana memastikan proses cepat tersebut tetap tidak melanggar aturan FIFO dan verifikasi part number?',
+      idealAnswer: 'Saya segera menginformasikan kondisi ke Leader produksi dan tim receiving untuk menyiapkan jalur bongkar prioritas, lalu melakukan scan barcode dan verifikasi cepat sebelum dikirim ke line.'
+    },
+    {
+      id: 'case-log-3',
+      role: 'logistics',
+      themeGoal: 'Studi kasus Logistik: keselamatan area forklift (blind spot) & penataan palet barang berat',
+      encourageFollowUp: true,
+      question: 'Anda melihat rekan baru menumpuk kardus barang berat di rak paling atas tanpa wrapping plastik sementara forklift lalu-lalang di lorong sempit. Apa tindakan Anda?',
+      interviewerPersona: 'Bapak Anton (Warehouse & Supply Chain Lead)',
+      expectedKeywords: ['ingatkan', 'berat bawah', 'wrapping', 'roboh', 'forklift', 'k3'],
+      followUpPrompt: 'Mengapa barang berat wajib di rak bawah dan apa risiko blind spot forklift?',
+      idealAnswer: 'Saya langsung menegur dan membantu memindahkan barang berat ke rak bawah serta melakukan wrapping kencang agar tidak roboh, sambil tetap waspada jalur hijau dan blind spot forklift.'
+    }
+  ]
+};
+
+function pickNonRepeatingVariant(pool: InterviewQuestionItem[], recentIds: Set<string>): InterviewQuestionItem {
+  const unseen = pool.filter(item => !recentIds.has(item.id));
+  const candidates = unseen.length > 0 ? unseen : pool;
+  return candidates[Math.floor(Math.random() * candidates.length)] || pool[0];
+}
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
   }
+  return arr;
+}
+
+export const hrdCoreQuestions: InterviewQuestionItem[] = [
+  hrdTopicPools.intro[0],
+  hrdTopicPools.weakness[0],
+  hrdTopicPools.star_conflict[0],
+  hrdTopicPools.physical_mcu[0],
+  hrdTopicPools.contract_shift[0],
+  hrdTopicPools.motivation[0],
+  hrdTopicPools.qa_closing[0]
 ];
 
 export function getInterviewAgenda(role: TargetRole, mode: InterviewMode = 'full'): InterviewQuestionItem[] {
   const roleBank = interviewQuestionsBank[role] || interviewQuestionsBank.operator;
-  const hrdById = (id: string) => hrdCoreQuestions.find(q => q.id === id) || hrdCoreQuestions[0];
+  const casePool = roleCaseStudyPools[role] || roleCaseStudyPools.operator;
+
+  let recentIds = new Set<string>();
+  try {
+    const raw = localStorage.getItem('siapkerja_recent_iv_variants');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) recentIds = new Set(parsed.map(String));
+    }
+  } catch (_) {}
+
+  const pickHrd = (key: keyof typeof hrdTopicPools) => pickNonRepeatingVariant(hrdTopicPools[key], recentIds);
+  const pickedCase = pickNonRepeatingVariant(casePool, recentIds);
+
+  // Enrich technical roleBank items with themeGoal & encourageFollowUp
+  const enrichTech = (item: InterviewQuestionItem, themeGoal: string, encourageFollowUp = false): InterviewQuestionItem => ({
+    ...item,
+    themeGoal,
+    encourageFollowUp
+  });
+
+  let agenda: InterviewQuestionItem[];
 
   if (mode === 'hrd') {
-    return [
-      hrdById('hrd-1'),
-      hrdById('hrd-2'),
-      hrdById('hrd-3'),
-      hrdById('hrd-4'),
-      hrdById('hrd-5'),
-      roleBank[roleBank.length - 2] || hrdById('hrd-6'),
-      hrdById('hrd-6'),
-      hrdById('hrd-7')
+    const middleHrd = shuffleArray([
+      pickHrd('weakness'),
+      pickHrd('star_conflict'),
+      pickHrd('physical_mcu'),
+      pickHrd('contract_shift')
+    ]);
+    agenda = [
+      pickHrd('intro'),
+      ...middleHrd,
+      enrichTech(roleBank[roleBank.length - 2] || roleBank[0], 'Komitmen kerja lembur, kedisiplinan absensi & target produksi', false),
+      pickHrd('motivation'),
+      pickHrd('qa_closing')
+    ];
+  } else if (mode === 'user') {
+    const middleTech = shuffleArray([
+      enrichTech(roleBank[1] || roleBank[0], 'Penguasaan alat kerja/mesin atau alat ukur utama sesuai posisi', true),
+      enrichTech(roleBank[2] || roleBank[0], 'Kesiapan kerja target ketat, rotasi shift, atau ketelitian inspeksi', false),
+      pickedCase,
+      enrichTech(roleBank[4] || roleBank[0], 'Penerapan budaya 5S/5R, K3, pencatatan check sheet & SOP', true),
+      enrichTech(roleBank[5] || roleBank[0], 'Kerjasama tim di line produksi dan pelaporan ke Leader', false),
+      enrichTech(roleBank[6] || roleBank[0], 'Respon terhadap teguran Supervisor & perbaikan kualitas kerja', true)
+    ]);
+    agenda = [
+      enrichTech(roleBank[0], 'Perkenalan singkat dan pemahaman teknis dasar sesuai posisi yang dilamar', true),
+      ...middleTech,
+      enrichTech(roleBank[roleBank.length - 2] || roleBank[7], 'Komitmen mutu dan target belajar teknis', false),
+      enrichTech(roleBank[roleBank.length - 1] || hrdTopicPools.qa_closing[0], 'Kesempatan kandidat bertanya teknis kepada User', false)
+    ];
+  } else {
+    // 'full': Panel HRD + User Teknis (10 topik alur nyata dengan skenario & urutan tengah bervariasi)
+    const techSkillItem = enrichTech(
+      roleBank[1] || roleBank[0],
+      'Penguasaan teknis alat kerja, mesin, atau instrumen ukur sesuai jurusan & PKL',
+      true
+    );
+    const safety5sItem = enrichTech(
+      roleBank[4] || roleBank[2],
+      'Penerapan budaya kerja 5S/5R, prosedur K3, dan standar kerapian kerja',
+      false
+    );
+
+    const middlePool = shuffleArray([
+      techSkillItem,
+      pickHrd('weakness'),
+      pickHrd('star_conflict'),
+      safety5sItem,
+      pickHrd('physical_mcu'),
+      pickedCase,
+      pickHrd('contract_shift')
+    ]);
+
+    agenda = [
+      pickHrd('intro'),       // 1. Selalu pembuka perkenalan & PKL
+      ...middlePool,          // 2-8. Variasi teracak tema teknis, HRD, MCU, studi kasus, kontrak
+      pickHrd('motivation'),  // 9. Pengetahuan perusahaan & nilai tambah
+      pickHrd('qa_closing')   // 10. Tanya balik kandidat
     ];
   }
 
-  if (mode === 'user') {
-    return roleBank.slice(0, 9);
-  }
+  try {
+    const selectedIds = agenda.map(item => item.id).slice(0, 20);
+    localStorage.setItem('siapkerja_recent_iv_variants', JSON.stringify(selectedIds));
+  } catch (_) {}
 
-  // 'full': Panel HRD + User Teknis (10 topik alur nyata)
-  return [
-    hrdById('hrd-1'),                 // 1. Perkenalan diri, sekolah, PKL, alasan melamar
-    roleBank[1] || roleBank[0],       // 2. Keahlian teknis / alat / mesin utama sesuai role
-    hrdById('hrd-2'),                 // 3. Kelebihan & kelemahan nyata + upaya perbaikan
-    hrdById('hrd-3'),                 // 4. Behavioral STAR: kesalahan / teguran / konflik tim
-    roleBank[4] || roleBank[2],       // 5. K3 / 5S / LOTO / SOP presisi
-    hrdById('hrd-4'),                 // 6. Screening fisik, kesehatan & MCU, siap berdiri 8 jam
-    roleBank[3] || roleBank[5],       // 7. Studi kasus masalah di line / mutu / troubleshooting
-    hrdById('hrd-5'),                 // 8. Komitmen kontrak PKWT, 3 shift, izin ortu, rencana kuliah
-    hrdById('hrd-6'),                 // 9. Pengetahuan perusahaan & nilai tambah kandidat
-    hrdById('hrd-7')                  // 10. Tanya balik kandidat
-  ];
+  return agenda;
 }
 
 export function evaluateUserInterviewResponse(
@@ -729,6 +1152,8 @@ export async function generateAdaptiveFollowUp(
     totalTopics?: number;
     probingCountOnTopic?: number;
     isIceBreakingTurn?: boolean;
+    topicTheme?: string;
+    encourageFollowUp?: boolean;
   }
 ): Promise<{
   acknowledgement: string;
@@ -737,6 +1162,8 @@ export async function generateAdaptiveFollowUp(
   isAiLiveGenerated?: boolean;
   isProbing?: boolean;
   shouldWrapUp?: boolean;
+  provider?: string;
+  model?: string;
 }> {
   const interviewMode = options?.interviewMode || 'full';
   const interviewerStyle = options?.interviewerStyle || 'professional';
@@ -744,6 +1171,8 @@ export async function generateAdaptiveFollowUp(
   const totalTopics = options?.totalTopics ?? maxTurns;
   const probingCountOnTopic = options?.probingCountOnTopic ?? 0;
   const isIceBreakingTurn = Boolean(options?.isIceBreakingTurn);
+  const topicTheme = options?.topicTheme || baseQuestionItem.themeGoal || '';
+  const encourageFollowUp = options?.encourageFollowUp ?? Boolean(baseQuestionItem.encourageFollowUp);
 
   // 1. Try Live Backend LLM / Gemini Generation if server is online
   try {
@@ -764,7 +1193,9 @@ export async function generateAdaptiveFollowUp(
         topicIndex,
         totalTopics,
         probingCountOnTopic,
-        isIceBreakingTurn
+        isIceBreakingTurn,
+        topicTheme,
+        encourageFollowUp
       })
     });
 
@@ -777,7 +1208,9 @@ export async function generateAdaptiveFollowUp(
           fullSpokenDialogue: data.fullSpoken,
           isAiLiveGenerated: true,
           isProbing: Boolean(data.isProbing),
-          shouldWrapUp: Boolean(data.shouldWrapUp)
+          shouldWrapUp: Boolean(data.shouldWrapUp),
+          provider: data.provider || 'live-ai',
+          model: data.model
         };
       }
     }

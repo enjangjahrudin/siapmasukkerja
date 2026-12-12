@@ -107,6 +107,8 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   const [topicIndex, setTopicIndex] = useState<number>(0);
   const [probingCount, setProbingCount] = useState<number>(0);
   const [isProbingTurn, setIsProbingTurn] = useState<boolean>(false);
+  const [sessionAgenda, setSessionAgenda] = useState<InterviewQuestionItem[]>([]);
+  const [activeAiEngine, setActiveAiEngine] = useState<{ provider: string; model?: string } | null>(null);
   const [autoSubmitCountdown, setAutoSubmitCountdown] = useState<number | null>(null);
   const [userInputText, setUserInputText] = useState<string>('');
   const [isRecording, setIsRecording] = useState<boolean>(false);
@@ -605,6 +607,9 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     isEvaluatingRef.current = false;
     isSubmittingRef.current = false;
     setIsEvaluatingPostCall(false);
+    const freshAgenda = getInterviewAgenda(targetRole, interviewMode);
+    setSessionAgenda(freshAgenda);
+    setActiveAiEngine(null);
     setSessionState('interviewing');
     setTurnCount(1);
     setTopicIndex(0);
@@ -643,7 +648,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
       setConversationStatus('evaluating');
 
       const currentTurn = turnCount;
-      const activeAgenda = getInterviewAgenda(targetRole, interviewMode);
+      const activeAgenda = sessionAgenda.length > 0 ? sessionAgenda : getInterviewAgenda(targetRole, interviewMode);
       const isIceBreaking = topicIndex === 0;
       const targetTopicItem = activeAgenda[Math.min(topicIndex, activeAgenda.length - 1)] || activeAgenda[0];
 
@@ -659,7 +664,7 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
       setTranscriptHistory(updatedTranscript);
       setUserInputText('');
 
-      if (currentTurn >= 16) {
+      if (currentTurn >= 20) {
         await handleEndCallAndEvaluate(updatedTranscript, false);
         return;
       }
@@ -688,10 +693,16 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
           topicIndex,
           totalTopics: activeAgenda.length,
           probingCountOnTopic: probingCount,
-          isIceBreakingTurn: isIceBreaking
+          isIceBreakingTurn: isIceBreaking,
+          topicTheme: targetTopicItem.themeGoal,
+          encourageFollowUp: Boolean(targetTopicItem.encourageFollowUp)
         }
       );
       const aiSpeech = followUp.fullSpokenDialogue;
+      setActiveAiEngine({
+        provider: followUp.isAiLiveGenerated ? (followUp.provider || 'live-ai') : 'heuristic',
+        model: followUp.model
+      });
 
       setLatestAiDialogue(aiSpeech);
       setTurnCount(prev => prev + 1);
@@ -1317,11 +1328,24 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
                 <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
               </span>
               <div>
-                <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5 flex-wrap">
                   <span>Panggilan Suara Langsung • {formatTime(callSeconds)}</span>
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 font-bold border border-indigo-500/20">
-                    Pertanyaan #{turnCount}
+                    Giliran #{turnCount}
                   </span>
+                  {activeAiEngine && (
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                        activeAiEngine.provider !== 'heuristic'
+                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                          : 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                      }`}
+                    >
+                      {activeAiEngine.provider !== 'heuristic'
+                        ? `Live AI${activeAiEngine.model ? ` • ${activeAiEngine.model}` : ''}`
+                        : 'Mode Lokal'}
+                    </span>
+                  )}
                 </span>
                 <span className="text-[10px] text-slate-400 block font-medium">
                   {persona.name} — {persona.roleTitle}
@@ -1378,8 +1402,8 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
                   {topicIndex === 0
                     ? 'Pembukaan & Cek Suara'
                     : isProbingTurn
-                      ? `Pendalaman Jawaban (Probing • Topik ${Math.min(topicIndex, getInterviewAgenda(targetRole, interviewMode).length)}/${getInterviewAgenda(targetRole, interviewMode).length})`
-                      : `Topik ${Math.min(topicIndex, getInterviewAgenda(targetRole, interviewMode).length)}/${getInterviewAgenda(targetRole, interviewMode).length} • ${
+                      ? `Tektokan / Pendalaman • Topik ${Math.min(topicIndex, Math.max(1, sessionAgenda.length))}/${Math.max(1, sessionAgenda.length)}`
+                      : `Topik ${Math.min(topicIndex, Math.max(1, sessionAgenda.length))}/${Math.max(1, sessionAgenda.length)} • ${
                           interviewMode === 'hrd' ? 'HRD Umum' : interviewMode === 'user' ? 'User Teknis' : 'Panel HRD + User'
                         }`}
                 </span>

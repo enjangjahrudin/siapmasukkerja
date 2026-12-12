@@ -225,7 +225,16 @@ async function generateTikTokTTS(rawText, voiceKey) {
   throw new Error('TikTok TTS: no audio data in response');
 }
 
-// ─── OpenAI Official TTS Helper (gpt-4o-mini-tts with Indonesian instructions -> fallback tts-1) ───
+// ─── OpenAI Official TTS Helper (gpt-4o-mini-tts dengan instruksi suara Indonesia per persona -> fallback tts-1) ───
+const OPENAI_TTS_PERSONA_INSTRUCTIONS = {
+  'onyx': 'Berbicaralah sebagai Bapak Hendra, Senior HRD pria Indonesia. Gunakan pelafalan Bahasa Indonesia asli yang sangat natural, fasih, hangat, namun berwibawa tanpa aksen asing/Inggris. Tempo percakapan telepon santai dengan intonasi manusia nyata dan jeda napas alami.',
+  'echo': 'Berbicaralah sebagai Bapak Suryo, Kepala Engineering pabrik pria Indonesia. Gunakan pelafalan Bahasa Indonesia asli yang sangat natural, tegas, tenang, dan lugas tanpa aksen asing/Inggris. Intonasi berwibawa seperti berbicara langsung di ruang wawancara.',
+  'fable': 'Berbicaralah sebagai Bapak Anton, Kepala Logistik & Gudang pria Indonesia. Gunakan pelafalan Bahasa Indonesia asli yang natural, ramah, praktis, dan jelas tanpa aksen asing/Inggris, dengan tempo percakapan nyata.',
+  'nova': 'Berbicaralah sebagai Ibu Ratna, Manager Quality Control wanita Indonesia. Gunakan pelafalan Bahasa Indonesia asli yang sangat natural, jernih, hangat, teliti, dan profesional tanpa aksen asing/Inggris, seperti berdialog langsung.',
+  'alloy': 'Berbicaralah dalam Bahasa Indonesia asli yang sangat natural, jernih, hangat, dan profesional tanpa aksen asing/Inggris.',
+  'shimmer': 'Berbicaralah dalam Bahasa Indonesia asli yang sangat natural, ramah, jelas, dan profesional tanpa aksen asing/Inggris.'
+};
+
 async function generateOpenAITTS(rawText, voice, speed, aiConfig) {
   const cleanText = sanitizeTextForTTS(rawText);
   if (!cleanText || !aiConfig.hasOfficialTts) throw new Error('OpenAI TTS not configured');
@@ -234,6 +243,7 @@ async function generateOpenAITTS(rawText, voice, speed, aiConfig) {
   const openAiVoice = isMale
     ? (voice === 'echo' || voice === 'fable' ? voice : 'onyx')
     : (voice === 'shimmer' || voice === 'alloy' ? voice : 'nova');
+  const personaInstruction = OPENAI_TTS_PERSONA_INSTRUCTIONS[openAiVoice] || OPENAI_TTS_PERSONA_INSTRUCTIONS.onyx;
 
   // 1. Prioritaskan gpt-4o-mini-tts agar mendukung instructions Bahasa Indonesia natural
   try {
@@ -247,7 +257,7 @@ async function generateOpenAITTS(rawText, voice, speed, aiConfig) {
         model: 'gpt-4o-mini-tts',
         input: cleanText,
         voice: openAiVoice,
-        instructions: 'Berbicaralah dalam Bahasa Indonesia asli yang sangat natural, hangat, jelas, dan berwibawa seperti pewawancara HRD pabrik di Indonesia. Gunakan pelafalan lokal Indonesia yang fasih tanpa aksen asing/Inggris, dengan jeda napas dan intonasi percakapan alami.'
+        instructions: personaInstruction
       }),
       signal: AbortSignal.timeout(12000)
     });
@@ -2637,7 +2647,9 @@ app.post('/api/interview/generate-followup', interviewChatLimiter, async (req, r
       topicIndex = 0,
       totalTopics = 10,
       probingCountOnTopic = 0,
-      isIceBreakingTurn = false
+      isIceBreakingTurn = false,
+      topicTheme = '',
+      encourageFollowUp = false
     } = req.body || {};
 
     const cleanAnswer = String(userAnswer || '').trim().slice(0, 2000);
@@ -2670,18 +2682,23 @@ app.post('/api/interview/generate-followup', interviewChatLimiter, async (req, r
       : 'GAYA PEWAWANCARA PROFESIONAL LAPANGAN: Hangat namun objektif dan teliti layaknya HRD pabrik senior di Indonesia. Tidak asal memuji jawaban klise; selalu pastikan jawaban punya bukti nyata.';
 
     const phaseInstruction = isIceBreakingTurn
-      ? `FASE PEMBUKAAN / ICE-BREAKING: Kandidat baru saja merespons cek suara dan sapaan awal Anda. Berikan tanggapan singkat yang ramah (5-10 kata), lalu langsung masuk ke pertanyaan inti pertama sesuai topik panduan berikut: "${baseQuestionText}". Anda WAJIB mengisi "isProbing": false dan "shouldWrapUp": false.`
-      : `FASE WAWANCARA INTI:
-- Topik agenda saat ini (${topicIndex}/${totalTopics}): "${baseQuestionText || 'Kesiapan dan kompetensi kerja'}".
-- Jumlah pendalaman (probing) yang sudah dilakukan pada topik ini: ${probingCountOnTopic} (batas maksimal probing pada 1 topik adalah 2 kali).
-- ATURAN ANTI-KLISE & BEHAVIORAL STAR CHALLENGE:
-  1) Jika jawaban pelamar masih terlalu singkat (< 12 kata), mengambang, atau hanya berupa janji normatif/klise (misal "saya disiplin, jujur, siap shift malam, pekerja keras" tanpa contoh nyata) DAN probingCountOnTopic < 2 serta topicIndex < totalTopics: JANGAN memuji berlebihan! Tanggapi secara netral/kritis yang konstruktif lalu GALI LEBIH DALAM ("isProbing": true) dengan meminta contoh kejadian nyata saat PKL/sekolah (Situasi, Tindakan, Hasil) atau cek konsistensi kebiasaan sehari-hari.
-  2) Jika probingCountOnTopic >= 2: WAJIB berhenti melakukan probing ("isProbing": false) dan segera lanjutkan ke topik panduan berikutnya: "${baseQuestionText}".
-  3) Jika kandidat bertanya balik (terutama saat sesi tanya jawab) atau meminta pengulangan/penjelasan pertanyaan: jawab pertanyaan kandidat secara realistis dan informatif layaknya HRD pabrik, lalu arahkan kelanjutan sesi.
-  4) Jika jawaban pelamar sudah cukup spesifik dan relevan: berikan tanggapan singkat yang menyebut detail nyata dari jawaban pelamar (tanpa kata klise "Oh begitu ya" / "Wah" berulang), lalu masuk ke topik panduan "${baseQuestionText}" dengan kalimat mengalir alami ("isProbing": false).
-  5) Jika topicIndex >= ${totalTopics} dan poin tanya balik kandidat sudah terjawab (atau kandidat menyatakan tidak ada pertanyaan lagi): tutup wawancara secara realistis ala HRD pabrik (sampaikan seluruh jawaban sudah dicatat untuk direview bersama tim, dan info tahap selanjutnya seperti wawancara lanjutan atau Medical Check-Up akan dikabari lewat WhatsApp/email dalam 3 sampai 7 hari kerja, TANPA menjanjikan lolos) serta set "shouldWrapUp": true.`;
+      ? `FASE PEMBUKAAN / ICE-BREAKING: Kandidat baru saja merespons cek suara dan sapaan awal Anda. Berikan tanggapan singkat yang ramah (5-10 kata), lalu masuk secara alami ke pertanyaan pembuka tentang tema: "${topicTheme || 'Perkenalan diri, sekolah, jurusan, dan pengalaman PKL'}" (panduan: "${baseQuestionText}"). Anda WAJIB mengisi "isProbing": false dan "shouldWrapUp": false.`
+      : `FASE WAWANCARA INTI — MODE TEKTOKAN ORGANIK (FUNNELING):
+- Tema panduan berikutnya (${topicIndex}/${totalTopics}): "${topicTheme || baseQuestionText || 'Kesiapan dan kompetensi kerja'}".
+- Contoh pertanyaan tema ini (pakai sebagai inspirasi arah tema, rangkai dengan gaya bicara Anda sendiri agar nyambung): "${baseQuestionText || 'Kesiapan dan kompetensi kerja'}".
+- Jumlah tektokan/pendalaman (probing) yang sudah dilakukan pada topik sebelumnya: ${probingCountOnTopic} (batas maksimal probing pada 1 topik adalah 2 kali).
+- PRINSIP UTAMA PERCAKAPAN HRD NYATA (BUKAN KUESIONER):
+  1) WAJIB TEKTOKAN JIKA CERITA KANDIDAT MENARIK / SINGKAT / KLISE:
+     - Jika probingCountOnTopic === 0 AND (${encourageFollowUp ? 'topik ini membutuhkan tektokan mendalam ATAU ' : ''}jawaban pelamar masih singkat < 12 kata ATAU hanya normatif/klise tanpa contoh nyata) serta topicIndex < ${totalTopics}:
+       JANGAN langsung melompat ke tema baru! Set "isProbing": true dan ajukan 1 pertanyaan lanjutan yang LANGSUNG menyambung detail spesifik ucapan pelamar barusan:
+       * Bila pelamar bercerita hal spesifik (misal PKL di bengkel bubut, pakai mikrometer, bantu wiring panel, pernah dimarahi leader, dll.): gali lebih dalam detail pengalaman itu dengan rasa ingin tahu alami HRD (misal menanyakan ukuran toleransi, cara cek, tindakan saat ada kendala, atau hasil akhirnya).
+       * Bila pelamar menjawab singkat atau klise ("saya disiplin, siap kerja keras, siap shift"): uji dengan pertanyaan behavioral STAR ("Coba ceritakan satu kejadian nyata waktu PKL...").
+  2) Jika probingCountOnTopic === 1 dan topicIndex < ${totalTopics}: Anda boleh melanjutkan 1 tektokan terakhir ("isProbing": true) bila cerita kandidat masih belum tuntas, ATAU jika sudah cukup tergali, tanggapi inti ceritanya lalu transisikan secara halus ke tema berikutnya ("isProbing": false).
+  3) Jika probingCountOnTopic >= 2: WAJIB berhenti tektokan ("isProbing": false) dan pindah secara alami ke tema panduan berikutnya ("${topicTheme || baseQuestionText}").
+  4) Jika kandidat bertanya balik (misal saat sesi tanya jawab) atau minta penjelasan/pengulangan: jawab realistis dan informatif sebagai HRD pabrik, lalu arahkan kelanjutan sesi.
+  5) Jika topicIndex >= ${totalTopics} dan tanya balik kandidat sudah dijawab (atau kandidat bilang tidak ada pertanyaan): tutup wawancara secara realistis ala HRD pabrik (seluruh jawaban dicatat untuk direview tim, informasi tahap selanjutnya seperti wawancara lanjutan / MCU akan dikabari lewat WhatsApp atau email dalam 3 sampai 7 hari kerja, TANPA janji diterima) dan set "shouldWrapUp": true.`;
 
-    const systemPrompt = `Anda adalah ${interviewerPersona}, pewawancara nyata di industri manufaktur Indonesia yang sedang melakukan panggilan wawancara kerja dengan seorang pelamar lulusan SMK.
+    const systemPrompt = `Anda adalah ${interviewerPersona}, pewawancara nyata di industri manufaktur Indonesia yang sedang berdialog langsung via telepon dengan seorang pelamar lulusan SMK.
 Posisi yang dilamar: ${String(targetRole).toUpperCase()}.
 Mode Sesi: ${modeLabel}.
 Profil Kandidat: ${profileContext}.
@@ -2691,16 +2708,17 @@ ${styleInstruction}
 
 ${phaseInstruction}
 
-ATURAN LISAN & OUTPUT:
-1. Gunakan Bahasa Indonesia lisan yang 100% natural seperti percakapan telepon HRD sungguhan di Indonesia (gunakan sapaan "Anda"; sesekali sebut nama depan "${firstName || 'Anda'}" secara wajar, jangan di setiap giliran).
-2. DILARANG memakai simbol markdown (*, **, #, bullet, angka daftar), tanda kurung panggung, atau emoji karena teks langsung dibacakan suara AI (TTS).
-3. DILARANG mengulang topik atau pertanyaan yang sudah ditanyakan pada riwayat percakapan.
-4. Panjang "fullSpoken": maksimal 2-3 kalimat padat dan enak didengar (sekitar 20-55 kata).
+ATURAN LISAN & ANTI-ROBOTIK:
+1. Gunakan Bahasa Indonesia lisan yang 100% natural seperti dialog HRD sungguhan di Indonesia (gunakan "Anda"; sesekali panggil nama depan "${firstName || 'Anda'}" secara wajar).
+2. DILARANG KERAS mengulang kalimat pembuka template seperti "Baik, saya catat...", "Oke baik...", "Terima kasih atas penjelasannya...", "Oh begitu ya", atau "Menarik sekali". Langsung timpal detail konkret ucapan terakhir kandidat sebelum bertanya!
+3. DILARANG memakai simbol markdown (*, **, #, bullet, angka daftar), tanda kurung panggung, atau emoji karena teks langsung dibacakan suara AI (TTS).
+4. DILARANG mengulang pertanyaan yang sudah ditanyakan pada riwayat percakapan.
+5. Panjang "fullSpoken": maksimal 2-3 kalimat padat dan enak didengar (sekitar 20-55 kata).
 
 Kembalikan HANYA objek JSON valid tanpa markdown:
 {
-  "acknowledgement": "Tanggapan lisan 1 kalimat yang objektif terhadap ucapan terakhir kandidat",
-  "nextQuestion": "Pertanyaan lanjutan / probing / kalimat penutup tanpa simbol markdown",
+  "acknowledgement": "Reaksi lisan 1 kalimat yang langsung menimpali detail ucapan terakhir kandidat",
+  "nextQuestion": "Pertanyaan tektokan / pertanyaan tema berikutnya / penutup tanpa simbol markdown",
   "fullSpoken": "Gabungan alami acknowledgement + nextQuestion siap dibacakan suara",
   "isProbing": false,
   "shouldWrapUp": false
@@ -2739,8 +2757,8 @@ Kembalikan HANYA objek JSON valid tanpa markdown:
           body: JSON.stringify({
             model: aiConfig.model,
             messages,
-            temperature: 0.72,
-            max_tokens: 300
+            temperature: 0.8,
+            max_tokens: 320
           }),
           signal: AbortSignal.timeout(15000)
         });
@@ -3212,7 +3230,8 @@ Kembalikan HANYA format JSON valid tanpa markdown:
 async function synthesizeInterviewSpeech(text, voice, speed) {
   const aiConfig = getAiConfig();
   const isMale = voice === 'onyx' || voice === 'echo' || voice === 'fable' || voice === 'ardi';
-  const preferOpenAi = String(process.env.TTS_PROVIDER || '').toLowerCase() === 'openai';
+  const ttsMode = String(process.env.TTS_PROVIDER || '').toLowerCase();
+  const allowLegacyEdgeWs = process.env.ENABLE_EDGE_WS_TTS === 'true';
   const errors = [];
 
   const tryOpenAi = async () => {
@@ -3232,39 +3251,35 @@ async function synthesizeInterviewSpeech(text, voice, speed) {
     }
   };
 
-  const tryEdge = async () => {
+  // Tier 1: OpenAI gpt-4o-mini-tts (dengan instruksi persona Indonesia) -> tts-1 jika API key aktif dan mode bukan 'free'
+  if (aiConfig.hasOfficialTts && ttsMode !== 'free') {
+    const oai = await tryOpenAi();
+    if (oai) return { result: oai, errors };
+  }
+
+  // Tier 2: Legacy Edge WebSocket v1 hanya dipanggil jika diaktifkan eksplisit (mencegah spam 403)
+  if (allowLegacyEdgeWs) {
     try {
       const profile = EDGE_TTS_VOICE_PROFILES[voice] || (isMale ? EDGE_TTS_VOICE_PROFILES.onyx : EDGE_TTS_VOICE_PROFILES.nova);
       const audioBuffer = await generateEdgeTTS(text, voice);
       if (audioBuffer && audioBuffer.length > 0) {
         return {
-          buffer: audioBuffer,
-          contentType: 'audio/mpeg',
-          provider: isMale ? 'microsoft-edge-male' : 'microsoft-edge-female',
-          voice: profile.voice
+          result: {
+            buffer: audioBuffer,
+            contentType: 'audio/mpeg',
+            provider: isMale ? 'microsoft-edge-male' : 'microsoft-edge-female',
+            voice: profile.voice
+          },
+          errors
         };
       }
     } catch (e) {
       errors.push(`Edge: ${e.message}`);
       console.warn('[Edge TTS Fallback]', e.message);
     }
-    return null;
-  };
-
-  // Urutan prioritas default: Microsoft Edge Neural Indonesia (paling natural beraksen Indonesia) -> OpenAI gpt-4o-mini-tts/tts-1 -> TikTok/Google
-  if (preferOpenAi) {
-    const oai = await tryOpenAi();
-    if (oai) return { result: oai, errors };
-    const edge = await tryEdge();
-    if (edge) return { result: edge, errors };
-  } else {
-    const edge = await tryEdge();
-    if (edge) return { result: edge, errors };
-    const oai = await tryOpenAi();
-    if (oai) return { result: oai, errors };
   }
 
-  // Fallback Tier 3: Gender-matched Indonesian voice
+  // Tier 3: Gender-matched Indonesian free voice fallback (TikTok / Google)
   if (isMale) {
     try {
       const audioBuffer = await generateTikTokTTS(text, voice);
@@ -3384,9 +3399,9 @@ app.get('/api/interview/test-connection', requireAdmin, async (req, res) => {
         const aiData = await aiRes.json();
         const reply = aiData?.choices?.[0]?.message?.content || '';
 
-        let ttsStatus = 'Edge Neural Indonesia (id-ID-ArdiNeural / id-ID-GadisNeural)';
-        if (aiConfig.hasOfficialTts) {
-          ttsStatus = 'Edge Neural Indonesia + OpenAI gpt-4o-mini-tts / tts-1';
+        let ttsStatus = 'TikTok / Google Indonesian TTS Fallback';
+        if (aiConfig.hasOfficialTts && String(process.env.TTS_PROVIDER || '').toLowerCase() !== 'free') {
+          ttsStatus = 'OpenAI gpt-4o-mini-tts (Bahasa Indonesia Natural) / tts-1';
         }
 
         return res.json({
