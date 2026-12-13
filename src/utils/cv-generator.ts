@@ -11,12 +11,18 @@ export type CvTemplateId =
   | 'teknik_timeline'
   | 'korporat_split'
   | 'klasik_formal'
-  | 'kreatif_studio';
+  | 'kreatif_studio'
+  | 'kreatif_diagonal'
+  | 'kreatif_bento'
+  | 'kreatif_magazine'
+  | 'kreatif_ribbon'
+  | 'kreatif_duotone'
+  | 'kreatif_minimal_pop';
 
 export interface CvTemplateMeta {
   id: CvTemplateId;
   name: string;
-  category: 'ats' | 'modern' | 'formal';
+  category: 'ats' | 'modern' | 'kreatif' | 'formal';
   tag: string;
   desc: string;
 }
@@ -28,6 +34,55 @@ export const CV_TEMPLATE_CATALOG: CvTemplateMeta[] = [
     category: 'ats',
     tag: 'Paling Aman ATS',
     desc: '1 kolom bersih sesuai standar screening HRD Astra, Toyota, Honda & Epson.',
+  },
+  {
+    id: 'kreatif_diagonal',
+    name: 'Diagonal Dinamis',
+    category: 'kreatif',
+    tag: 'Kreatif · Header Miring',
+    desc: 'Header gelap potongan diagonal modern dengan foto membulat & aksen tajam.',
+  },
+  {
+    id: 'kreatif_bento',
+    name: 'Bento Grid Modern',
+    category: 'kreatif',
+    tag: 'Kreatif · Kartu Bento',
+    desc: 'Susunan blok kartu modular rapi dan modern, sangat mudah dipindai HRD.',
+  },
+  {
+    id: 'kreatif_duotone',
+    name: 'Duotone Berwarna',
+    category: 'kreatif',
+    tag: 'Kreatif · Penuh Warna',
+    desc: 'Sidebar penuh warna aksen pilihanmu berpadu halaman utama putih bersih.',
+  },
+  {
+    id: 'kreatif_magazine',
+    name: 'Editorial Majalah',
+    category: 'kreatif',
+    tag: 'Kreatif · Tipografi Bold',
+    desc: 'Gaya majalah profesional dengan nomor seksi 01–04 dan badge peran mencolok.',
+  },
+  {
+    id: 'kreatif_ribbon',
+    name: 'Pita Aksen & Bulat',
+    category: 'kreatif',
+    tag: 'Kreatif · Foto Bulat',
+    desc: 'Garis pita vertikal di sisi kiri kertas dengan pas foto bulat yang segar.',
+  },
+  {
+    id: 'kreatif_minimal_pop',
+    name: 'Minimalis Pop',
+    category: 'kreatif',
+    tag: 'Kreatif · Cerah & Segar',
+    desc: 'Header sentral lembut dengan kapsul kontak rapi untuk pelamar muda.',
+  },
+  {
+    id: 'kreatif_studio',
+    name: 'Studio Modern',
+    category: 'kreatif',
+    tag: 'Kreatif · Fresh Grad',
+    desc: 'Garis aksen tebal di kartu header & pill kategori modern untuk fresh graduate.',
   },
   {
     id: 'modern_pro',
@@ -44,11 +99,11 @@ export const CV_TEMPLATE_CATALOG: CvTemplateMeta[] = [
     desc: 'Sidebar kiri abu lembut — rapi diprint tanpa boros tinta hitam.',
   },
   {
-    id: 'eksekutif_bumn',
-    name: 'Eksekutif BUMN',
-    category: 'formal',
-    tag: 'Resmi & Berwibawa',
-    desc: 'Banner navy di atas dengan grid 3 kolom kompetensi inti.',
+    id: 'korporat_split',
+    name: 'Korporat Split Kanan',
+    category: 'modern',
+    tag: 'Modern Kanan',
+    desc: 'Header penuh di atas dengan panel ringkasan & skill di sisi kanan.',
   },
   {
     id: 'teknik_timeline',
@@ -58,11 +113,11 @@ export const CV_TEMPLATE_CATALOG: CvTemplateMeta[] = [
     desc: 'Garis alur vertikal kronologis dengan penanda tahun — favorit teknik/engineering.',
   },
   {
-    id: 'korporat_split',
-    name: 'Korporat Split Kanan',
-    category: 'modern',
-    tag: 'Modern Kanan',
-    desc: 'Header penuh di atas dengan panel ringkasan & skill di sisi kanan.',
+    id: 'eksekutif_bumn',
+    name: 'Eksekutif BUMN',
+    category: 'formal',
+    tag: 'Resmi & Berwibawa',
+    desc: 'Banner navy di atas dengan grid 3 kolom kompetensi inti.',
   },
   {
     id: 'klasik_formal',
@@ -71,18 +126,13 @@ export const CV_TEMPLATE_CATALOG: CvTemplateMeta[] = [
     tag: 'Serif Resmi',
     desc: 'Tipografi serif klasik berwibawa untuk instansi, BUMN & administrasi.',
   },
-  {
-    id: 'kreatif_studio',
-    name: 'Studio Modern',
-    category: 'modern',
-    tag: 'Fresh Graduate',
-    desc: 'Garis aksen tegas di header dengan kotak ringkasan modern untuk kandidat muda.',
-  },
 ];
 
 export const CV_ACCENT_COLORS = [
   { hex: '#0270c7', name: 'Biru Industri' },
   { hex: '#047857', name: 'Hijau Emerald' },
+  { hex: '#7c3aed', name: 'Ungu Kreatif' },
+  { hex: '#0d9488', name: 'Toska Modern' },
   { hex: '#1d4ed8', name: 'Biru Korporat' },
   { hex: '#334155', name: 'Slate Netral' },
   { hex: '#be123c', name: 'Merah Marun' },
@@ -1515,7 +1565,8 @@ ${commonHead}
   // --------------------------------------------------------------------------
   // TEMPLATE 8: STUDIO MODERN / KREATIF & ADMIN (ACCENT STRIPE HEADER)
   // --------------------------------------------------------------------------
-  return `<!doctype html>
+  if (cv.templateId === 'kreatif_studio') {
+    return `<!doctype html>
 <html lang="id">
 <head>
 ${commonHead}
@@ -1608,6 +1659,581 @@ ${commonHead}
   <section class="section">
     <span class="sec-pill">Skill & Sertifikat</span>
     <div>${[...validHard, ...validSoft].map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join('')}</div>
+    ${validCerts.length > 0 ? `<div style="font-size:9pt;margin-top:6px;color:#334155;"><strong>Sertifikat:</strong> ${validCerts.map((c) => `${escapeHtml(c.title)} (${escapeHtml(c.year)})`).join(' • ')}</div>` : ''}
+  </section>
+  ${verificationHtml}
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 9: DIAGONAL DINAMIS (SLANTED SVG HEADER + ROUND PHOTO)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_diagonal') {
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 9.8pt;
+    line-height: 1.45;
+    width: 794px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .diag-hero {
+    background: #0f172a;
+    color: #ffffff;
+    padding: 26px 34px 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+  }
+  .name { font-size: 22pt; font-weight: 800; letter-spacing: -0.5px; }
+  .role { font-size: 11pt; font-weight: 700; color: #38bdf8; margin-top: 2px; }
+  .contact { font-size: 8.8pt; color: #cbd5e1; margin-top: 7px; }
+  .phys { font-size: 8.4pt; color: #94a3b8; margin-top: 2px; }
+  .photo-circle {
+    width: 90px;
+    height: 90px;
+    border-radius: 999px;
+    overflow: hidden;
+    border: 3.5px solid ${accent};
+    background: #1e293b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24pt;
+    font-weight: 800;
+    color: #cbd5e1;
+    flex-shrink: 0;
+  }
+  .photo-circle img { width: 100%; height: 100%; object-fit: cover; }
+  .body-pad { padding: 14px 34px 26px; display: flex; flex-direction: column; gap: 13px; }
+  .sec-title {
+    font-size: 9.8pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.9px;
+    color: ${accent};
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 7px;
+  }
+  .sec-bar { width: 18px; height: 3px; border-radius: 99px; background: ${accent}; display: inline-block; }
+  .item { margin-bottom: 8px; }
+  .item-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .item-title { font-weight: 700; font-size: 10pt; }
+  .item-period { font-size: 8.6pt; font-weight: 700; color: ${accent}; }
+  .item-sub { font-size: 9pt; font-weight: 600; color: #475569; }
+  .bullets { margin-top: 3px; padding-left: 16px; }
+  .bullets li { font-size: 9.2pt; color: #1e293b; margin-bottom: 2px; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .chip { display: inline-block; font-size: 8.2pt; font-weight: 600; background: #f8fafc; border: 1px solid #cbd5e1; padding: 3px 8px; border-radius: 6px; margin: 2px 3px 2px 0; }
+  .sk-badge-box { border: 1.5px solid #cbd5e1; background: #f8fafc; border-radius: 10px; padding: 9px 12px; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8pt; font-weight: 800; color: #0f172a; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 8px; border-radius: 99px; font-size: 7.4pt; }
+  .sk-badge-sub { font-size: 8.4pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 7px; }
+  .sk-m-label { font-size: 7.2pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <header class="diag-hero">
+    <div>
+      <div class="name">${escapeHtml(cv.fullName)}</div>
+      <div class="role">${escapeHtml(cv.targetPosition)}</div>
+      <div class="contact">${[cv.phone, cv.email, cv.address].filter(Boolean).map(escapeHtml).join('  •  ')}</div>
+      ${physicalLine ? `<div class="phys">${physicalLine}</div>` : ''}
+    </div>
+    <div class="photo-circle">
+      ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+    </div>
+  </header>
+  <svg viewBox="0 0 794 40" preserveAspectRatio="none" style="display:block;width:100%;height:40px;margin-top:-1px;">
+    <polygon points="0,0 794,0 794,6 0,36" fill="#0f172a" />
+    <polygon points="0,33 794,3 794,10 0,40" fill="${accent}" />
+  </svg>
+  <div class="body-pad">
+    ${cv.summary.trim() ? `<section><div class="sec-title"><span class="sec-bar"></span>Profil Singkat</div><p style="font-size:9.4pt;color:#334155;text-align:justify;">${escapeHtml(cv.summary)}</p></section>` : ''}
+    ${validExperiences.length > 0 ? `<section><div class="sec-title"><span class="sec-bar"></span>Pengalaman & PKL</div>${validExperiences.map((exp) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(exp.role)}</div><div class="item-period">${escapeHtml(exp.period)}</div></div><div class="item-sub">${escapeHtml(exp.company)}</div>${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</section>` : ''}
+    ${validEducations.length > 0 ? `<section><div class="sec-title"><span class="sec-bar"></span>Pendidikan</div>${validEducations.map((edu) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(edu.schoolName)} — ${escapeHtml(edu.major)}</div><div class="item-period">${escapeHtml(edu.graduationYear)}</div></div>${edu.gpaOrRank ? `<div style="font-size:8.9pt;color:#475569;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}</div>`).join('')}</section>` : ''}
+    <div class="two-col">
+      <section><div class="sec-title"><span class="sec-bar"></span>Keahlian</div><div>${[...validHard, ...validSoft].map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join('')}</div></section>
+      <section><div class="sec-title"><span class="sec-bar"></span>Sertifikasi & Bahasa</div>${validCerts.map((c) => `<div style="font-size:8.8pt;margin-bottom:3px;"><strong>• ${escapeHtml(c.title)}</strong> (${escapeHtml(c.year)})</div>`).join('')}${validLangs.length > 0 ? `<div style="font-size:8.8pt;color:#475569;margin-top:4px;">Bahasa: ${validLangs.map(escapeHtml).join(', ')}</div>` : ''}</section>
+    </div>
+    ${verificationHtml}
+  </div>
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 10: BENTO GRID MODERN (MODULAR ROUNDED CARDS)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_bento') {
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 10mm; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #f1f5f9;
+    font-size: 9.5pt;
+    line-height: 1.44;
+    padding: 20px;
+    width: 794px;
+    min-height: 1122px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .bento-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 10px; }
+  .b-card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px 16px; }
+  .b-hero {
+    grid-column: span 12;
+    background: #0f172a;
+    color: #ffffff;
+    border-radius: 16px;
+    padding: 18px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+  }
+  .name { font-size: 20pt; font-weight: 800; letter-spacing: -0.4px; }
+  .role { font-size: 10.6pt; font-weight: 700; color: #38bdf8; margin-top: 2px; }
+  .contact { font-size: 8.6pt; color: #cbd5e1; margin-top: 6px; }
+  .photo { width: 76px; height: 92px; border-radius: 12px; overflow: hidden; border: 2px solid ${accent}; flex-shrink: 0; }
+  .photo img { width: 100%; height: 100%; object-fit: cover; }
+  .sec-tag { font-size: 8.2pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: ${accent}; margin-bottom: 6px; }
+  .item { margin-bottom: 8px; }
+  .item-head { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
+  .item-title { font-weight: 700; font-size: 9.6pt; }
+  .item-period { font-size: 8.2pt; font-weight: 700; color: #64748b; }
+  .item-sub { font-size: 8.8pt; font-weight: 600; color: ${accent}; }
+  .bullets { margin-top: 3px; padding-left: 15px; }
+  .bullets li { font-size: 8.9pt; color: #334155; margin-bottom: 2px; }
+  .pill { display: inline-block; font-size: 8pt; font-weight: 600; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 99px; padding: 2px 8px; margin: 2px 3px 2px 0; }
+  .sk-badge-box { border: 1px solid #bae6fd; background: #f0f9ff; border-radius: 12px; padding: 10px 13px; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8pt; font-weight: 800; color: #0369a1; margin-bottom: 6px; }
+  .sk-pill { background: #0f172a; color: #fff; padding: 2px 8px; border-radius: 99px; font-size: 7.4pt; }
+  .sk-badge-sub { font-size: 8.4pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 5px 7px; }
+  .sk-m-label { font-size: 7pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <div class="bento-grid">
+    <div class="b-hero">
+      <div>
+        <div class="name">${escapeHtml(cv.fullName)}</div>
+        <div class="role">${escapeHtml(cv.targetPosition)}</div>
+        <div class="contact">${[cv.phone, cv.email, cv.address].filter(Boolean).map(escapeHtml).join('  •  ')}</div>
+        ${physicalLine ? `<div class="contact" style="color:#94a3b8;margin-top:2px;">${physicalLine}</div>` : ''}
+      </div>
+      ${cv.photoUrl ? `<div class="photo"><img src="${escapeHtml(cv.photoUrl)}" alt="Foto" /></div>` : ''}
+    </div>
+    ${cv.summary.trim() ? `<div class="b-card" style="grid-column: span 12;"><div class="sec-tag">Ringkasan Profil</div><p style="font-size:9.3pt;color:#334155;">${escapeHtml(cv.summary)}</p></div>` : ''}
+    <div class="b-card" style="grid-column: span 7;">
+      <div class="sec-tag">Pengalaman & PKL</div>
+      ${validExperiences.map((exp) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(exp.role)}</div><div class="item-period">${escapeHtml(exp.period)}</div></div><div class="item-sub">${escapeHtml(exp.company)}</div>${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}</div>`).join('')}
+    </div>
+    <div class="b-card" style="grid-column: span 5; display: flex; flex-direction: column; gap: 11px;">
+      <div>
+        <div class="sec-tag">Pendidikan</div>
+        ${validEducations.map((edu) => `<div style="margin-bottom:6px;"><div class="item-title">${escapeHtml(edu.schoolName)}</div><div class="item-sub">${escapeHtml(edu.major)} · ${escapeHtml(edu.graduationYear)}</div>${edu.gpaOrRank ? `<div style="font-size:8.4pt;color:#475569;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}</div>`).join('')}
+      </div>
+      <div>
+        <div class="sec-tag">Keahlian</div>
+        <div>${[...validHard, ...validSoft].map((s) => `<span class="pill">${escapeHtml(s)}</span>`).join('')}</div>
+      </div>
+      ${validCerts.length > 0 ? `<div><div class="sec-tag">Sertifikat</div>${validCerts.map((c) => `<div style="font-size:8.4pt;margin-bottom:3px;"><strong>${escapeHtml(c.title)}</strong> (${escapeHtml(c.year)})</div>`).join('')}</div>` : ''}
+    </div>
+    ${verificationHtml ? `<div style="grid-column: span 12;">${verificationHtml}</div>` : ''}
+  </div>
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 11: EDITORIAL MAJALAH (NUMBERED SECTIONS 01-04 + BOLD MASTHEAD)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_magazine') {
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 12mm 14mm; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 9.8pt;
+    line-height: 1.46;
+    padding: 28px 34px;
+    width: 794px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .masthead { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 4px solid #0f172a; padding-bottom: 14px; margin-bottom: 16px; }
+  .name { font-size: 24pt; font-weight: 800; letter-spacing: -0.8px; line-height: 1.05; color: #0f172a; }
+  .role-badge { display: inline-block; margin-top: 7px; background: ${accent}; color: #ffffff; font-size: 9.5pt; font-weight: 700; padding: 3px 11px; border-radius: 4px; }
+  .contact { font-size: 8.7pt; color: #475569; margin-top: 7px; }
+  .photo { width: 82px; height: 98px; border-radius: 4px; overflow: hidden; border: 2px solid #0f172a; flex-shrink: 0; }
+  .photo img { width: 100%; height: 100%; object-fit: cover; }
+  .sec-row { display: grid; grid-template-columns: 155px 1fr; gap: 16px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+  .sec-left { display: flex; flex-direction: column; gap: 2px; }
+  .sec-num { font-size: 16pt; font-weight: 800; color: ${accent}; line-height: 1; }
+  .sec-name { font-size: 9.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: #0f172a; }
+  .item { margin-bottom: 8px; }
+  .item-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .item-title { font-weight: 700; font-size: 9.9pt; }
+  .item-period { font-size: 8.5pt; font-weight: 700; color: #64748b; }
+  .item-sub { font-size: 9pt; font-weight: 600; color: ${accent}; }
+  .bullets { margin-top: 3px; padding-left: 16px; }
+  .bullets li { font-size: 9.2pt; color: #334155; margin-bottom: 2px; }
+  .pill { display: inline-block; font-size: 8.3pt; font-weight: 600; background: #f8fafc; border: 1px solid #cbd5e1; padding: 2px 8px; border-radius: 4px; margin: 2px 4px 2px 0; }
+  .sk-badge-box { border: 1.5px solid #cbd5e1; background: #f8fafc; border-radius: 6px; padding: 9px 12px; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8pt; font-weight: 800; color: #0f172a; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 8px; border-radius: 4px; font-size: 7.4pt; }
+  .sk-badge-sub { font-size: 8.4pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 4px; padding: 5px 7px; }
+  .sk-m-label { font-size: 7.2pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <header class="masthead">
+    <div>
+      <div class="name">${escapeHtml(cv.fullName)}</div>
+      <div class="role-badge">${escapeHtml(cv.targetPosition)}</div>
+      <div class="contact">${[cv.phone, cv.email, cv.address].filter(Boolean).map(escapeHtml).join('  •  ')}${physicalLine ? `  •  ${physicalLine}` : ''}</div>
+    </div>
+    ${cv.photoUrl ? `<div class="photo"><img src="${escapeHtml(cv.photoUrl)}" alt="Foto" /></div>` : ''}
+  </header>
+  ${cv.summary.trim() ? `<section class="sec-row"><div class="sec-left"><span class="sec-num">01</span><span class="sec-name">Profil</span></div><p style="font-size:9.4pt;color:#1e293b;text-align:justify;">${escapeHtml(cv.summary)}</p></section>` : ''}
+  ${validExperiences.length > 0 ? `<section class="sec-row"><div class="sec-left"><span class="sec-num">02</span><span class="sec-name">Pengalaman</span></div><div>${validExperiences.map((exp) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(exp.role)}</div><div class="item-period">${escapeHtml(exp.period)}</div></div><div class="item-sub">${escapeHtml(exp.company)}</div>${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</div></section>` : ''}
+  ${validEducations.length > 0 ? `<section class="sec-row"><div class="sec-left"><span class="sec-num">03</span><span class="sec-name">Pendidikan</span></div><div>${validEducations.map((edu) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(edu.schoolName)} — ${escapeHtml(edu.major)}</div><div class="item-period">${escapeHtml(edu.graduationYear)}</div></div>${edu.gpaOrRank ? `<div style="font-size:8.9pt;color:#475569;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}</div>`).join('')}</div></section>` : ''}
+  <section class="sec-row" style="border-bottom:none;">
+    <div class="sec-left"><span class="sec-num">04</span><span class="sec-name">Skill & Bukti</span></div>
+    <div>
+      <div>${[...validHard, ...validSoft].map((s) => `<span class="pill">${escapeHtml(s)}</span>`).join('')}</div>
+      ${validCerts.length > 0 ? `<div style="font-size:8.9pt;margin-top:6px;"><strong>Sertifikat:</strong> ${validCerts.map((c) => `${escapeHtml(c.title)} (${escapeHtml(c.year)})`).join(' • ')}</div>` : ''}
+    </div>
+  </section>
+  ${verificationHtml}
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 12: PITA AKSEN & FOTO BULAT (FULL-HEIGHT LEFT ACCENT RIBBON)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_ribbon') {
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 9.8pt;
+    line-height: 1.46;
+    width: 794px;
+    min-height: 1122px;
+    margin: 0 auto;
+    position: relative;
+    border-left: 16px solid ${accent};
+    padding: 28px 34px 26px 28px;
+  }
+  .top-row { display: flex; align-items: center; gap: 18px; padding-bottom: 14px; border-bottom: 1.5px solid #e2e8f0; margin-bottom: 14px; }
+  .avatar-ring {
+    width: 86px;
+    height: 86px;
+    border-radius: 999px;
+    overflow: hidden;
+    border: 3px solid ${accent};
+    background: #f1f5f9;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24pt;
+    font-weight: 800;
+    color: ${accent};
+    flex-shrink: 0;
+  }
+  .avatar-ring img { width: 100%; height: 100%; object-fit: cover; }
+  .name { font-size: 21pt; font-weight: 800; color: #0f172a; }
+  .role { font-size: 11pt; font-weight: 700; color: ${accent}; margin-top: 2px; }
+  .contact { font-size: 8.8pt; color: #475569; margin-top: 5px; }
+  .section { margin-bottom: 13px; }
+  .sec-title { font-size: 10pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: ${accent}; margin-bottom: 7px; }
+  .item { margin-bottom: 8px; }
+  .item-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .item-title { font-weight: 700; font-size: 9.9pt; }
+  .item-period { font-size: 8.5pt; font-weight: 700; color: #64748b; }
+  .item-sub { font-size: 9pt; font-weight: 600; color: #475569; }
+  .bullets { margin-top: 3px; padding-left: 16px; }
+  .bullets li { font-size: 9.2pt; color: #334155; margin-bottom: 2px; }
+  .chip { display: inline-block; font-size: 8.3pt; font-weight: 600; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 99px; padding: 3px 9px; margin: 2px 4px 2px 0; }
+  .sk-badge-box { border: 1.5px solid #cbd5e1; background: #f8fafc; border-radius: 10px; padding: 9px 12px; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8pt; font-weight: 800; color: #0f172a; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 8px; border-radius: 99px; font-size: 7.4pt; }
+  .sk-badge-sub { font-size: 8.4pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 7px; }
+  .sk-m-label { font-size: 7.2pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <header class="top-row">
+    <div class="avatar-ring">
+      ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+    </div>
+    <div>
+      <div class="name">${escapeHtml(cv.fullName)}</div>
+      <div class="role">${escapeHtml(cv.targetPosition)}</div>
+      <div class="contact">${[cv.phone, cv.email, cv.address].filter(Boolean).map(escapeHtml).join('  •  ')}</div>
+      ${physicalLine ? `<div class="contact" style="margin-top:2px;font-weight:600;">${physicalLine}</div>` : ''}
+    </div>
+  </header>
+  ${cv.summary.trim() ? `<section class="section"><div class="sec-title">Tentang Saya</div><p style="font-size:9.4pt;color:#334155;text-align:justify;">${escapeHtml(cv.summary)}</p></section>` : ''}
+  ${validExperiences.length > 0 ? `<section class="section"><div class="sec-title">Pengalaman & PKL</div>${validExperiences.map((exp) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(exp.role)}</div><div class="item-period">${escapeHtml(exp.period)}</div></div><div class="item-sub">${escapeHtml(exp.company)}</div>${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</section>` : ''}
+  ${validEducations.length > 0 ? `<section class="section"><div class="sec-title">Pendidikan</div>${validEducations.map((edu) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(edu.schoolName)} — ${escapeHtml(edu.major)}</div><div class="item-period">${escapeHtml(edu.graduationYear)}</div></div>${edu.gpaOrRank ? `<div style="font-size:8.9pt;color:#475569;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}</div>`).join('')}</section>` : ''}
+  <section class="section">
+    <div class="sec-title">Keahlian & Sertifikat</div>
+    <div>${[...validHard, ...validSoft].map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join('')}</div>
+    ${validCerts.length > 0 ? `<div style="font-size:9pt;margin-top:6px;color:#334155;"><strong>Sertifikat:</strong> ${validCerts.map((c) => `${escapeHtml(c.title)} (${escapeHtml(c.year)})`).join(' • ')}</div>` : ''}
+  </section>
+  ${verificationHtml}
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 13: DUOTONE BERWARNA (FULL ACCENT COLOR LEFT SIDEBAR)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_duotone') {
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 9.8pt;
+    line-height: 1.45;
+    width: 794px;
+    min-height: 1122px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .layout { display: grid; grid-template-columns: 242px 1fr; min-height: 1122px; }
+  .sidebar { background: ${accent}; color: #ffffff; padding: 26px 20px; display: flex; flex-direction: column; gap: 15px; }
+  .avatar-wrap {
+    width: 112px;
+    height: 132px;
+    margin: 0 auto;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 3px solid rgba(255,255,255,0.65);
+    background: rgba(255,255,255,0.16);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28pt;
+    font-weight: 800;
+    color: #ffffff;
+  }
+  .avatar-wrap img { width: 100%; height: 100%; object-fit: cover; }
+  .sb-title { font-size: 8.4pt; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; color: rgba(255,255,255,0.85); border-bottom: 1px solid rgba(255,255,255,0.28); padding-bottom: 3px; margin-bottom: 6px; }
+  .sb-item { font-size: 8.7pt; color: #ffffff; margin-bottom: 5px; word-break: break-word; }
+  .sb-label { font-size: 7.2pt; text-transform: uppercase; color: rgba(255,255,255,0.75); display: block; font-weight: 700; }
+  .sb-pill { display: inline-block; font-size: 8pt; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.32); color: #ffffff; padding: 3px 7px; border-radius: 6px; margin: 2px 3px 2px 0; font-weight: 600; }
+  .main { padding: 28px 28px 24px; display: flex; flex-direction: column; gap: 13px; }
+  .main-name { font-size: 21pt; font-weight: 800; color: #0f172a; line-height: 1.1; }
+  .main-role { font-size: 11pt; font-weight: 700; color: ${accent}; margin-top: 3px; }
+  .sec-title { font-size: 9.8pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: ${accent}; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 3px; margin-bottom: 7px; }
+  .item { margin-bottom: 8px; }
+  .item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .item-title { font-weight: 700; font-size: 9.9pt; }
+  .item-period { font-size: 8.5pt; font-weight: 700; color: #64748b; }
+  .item-sub { font-size: 9pt; font-weight: 600; color: ${accent}; }
+  .bullets { margin-top: 3px; padding-left: 15px; }
+  .bullets li { font-size: 9.1pt; color: #334155; margin-bottom: 2px; }
+  .sk-badge-box { border: 1.5px solid #cbd5e1; background: #f8fafc; border-radius: 8px; padding: 9px 11px; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8pt; font-weight: 800; color: #0f172a; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 7px; border-radius: 99px; font-size: 7.4pt; }
+  .sk-badge-sub { font-size: 8.4pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px 7px; }
+  .sk-m-label { font-size: 7.2pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="avatar-wrap">
+        ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+      </div>
+      <div>
+        <div class="sb-title">Kontak</div>
+        ${cv.phone ? `<div class="sb-item"><span class="sb-label">WhatsApp</span>${escapeHtml(cv.phone)}</div>` : ''}
+        ${cv.email ? `<div class="sb-item"><span class="sb-label">Email</span>${escapeHtml(cv.email)}</div>` : ''}
+        ${cv.address ? `<div class="sb-item"><span class="sb-label">Domisili</span>${escapeHtml(cv.address)}</div>` : ''}
+      </div>
+      ${cv.showPhysicalSpecs && (cv.birthPlaceDate || cv.heightCm || cv.weightKg || cv.gender) ? `
+      <div>
+        <div class="sb-title">Biodata Fisik</div>
+        ${cv.birthPlaceDate ? `<div class="sb-item"><span class="sb-label">TTL</span>${escapeHtml(cv.birthPlaceDate)}</div>` : ''}
+        <div class="sb-item"><span class="sb-label">Gender</span>${escapeHtml(cv.gender)}</div>
+        ${(cv.heightCm || cv.weightKg) ? `<div class="sb-item"><span class="sb-label">TB / BB</span>${escapeHtml(cv.heightCm || '-')} cm / ${escapeHtml(cv.weightKg || '-')} kg</div>` : ''}
+      </div>` : ''}
+      ${validHard.length > 0 ? `<div><div class="sb-title">Keahlian Teknis</div><div>${validHard.map((s) => `<span class="sb-pill">${escapeHtml(s)}</span>`).join('')}</div></div>` : ''}
+      ${validSoft.length > 0 ? `<div><div class="sb-title">Karakter Kerja</div><div>${validSoft.map((s) => `<span class="sb-pill">${escapeHtml(s)}</span>`).join('')}</div></div>` : ''}
+    </aside>
+    <main class="main">
+      <div><div class="main-name">${escapeHtml(cv.fullName)}</div><div class="main-role">${escapeHtml(cv.targetPosition)}</div></div>
+      ${cv.summary.trim() ? `<section><div class="sec-title">Tentang Saya</div><p style="font-size:9.4pt;color:#334155;text-align:justify;">${escapeHtml(cv.summary)}</p></section>` : ''}
+      ${validExperiences.length > 0 ? `<section><div class="sec-title">Pengalaman & PKL</div>${validExperiences.map((exp) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(exp.role)}</div><div class="item-period">${escapeHtml(exp.period)}</div></div><div class="item-sub">${escapeHtml(exp.company)}</div>${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</section>` : ''}
+      ${validEducations.length > 0 ? `<section><div class="sec-title">Pendidikan</div>${validEducations.map((edu) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(edu.schoolName)}</div><div class="item-period">${escapeHtml(edu.graduationYear)}</div></div><div class="item-sub">${escapeHtml(edu.major)}</div>${edu.gpaOrRank ? `<div style="font-size:8.8pt;color:#475569;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}</div>`).join('')}</section>` : ''}
+      ${validCerts.length > 0 ? `<section><div class="sec-title">Sertifikasi</div>${validCerts.map((c) => `<div class="item-head" style="margin-bottom:3px;"><span style="font-size:9.1pt;font-weight:600;">• ${escapeHtml(c.title)} (${escapeHtml(c.issuer)})</span><span class="item-period">${escapeHtml(c.year)}</span></div>`).join('')}</section>` : ''}
+      ${verificationHtml}
+    </main>
+  </div>
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 14: MINIMALIS POP (CENTERED PHOTO + CONTACT PILLS)
+  // --------------------------------------------------------------------------
+  return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 12mm 14mm; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 9.8pt;
+    line-height: 1.46;
+    padding: 26px 32px;
+    width: 794px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .pop-top {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-top: 5px solid ${accent};
+    border-radius: 16px;
+    padding: 18px 22px;
+    text-align: center;
+    margin-bottom: 14px;
+  }
+  .pop-avatar {
+    width: 78px;
+    height: 78px;
+    border-radius: 999px;
+    margin: 0 auto 8px;
+    overflow: hidden;
+    border: 3px solid ${accent};
+    background: #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22pt;
+    font-weight: 800;
+    color: ${accent};
+  }
+  .pop-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .name { font-size: 20pt; font-weight: 800; color: #0f172a; }
+  .role { font-size: 10.6pt; font-weight: 700; color: ${accent}; margin-top: 2px; }
+  .pill-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
+  .c-pill { font-size: 8.2pt; font-weight: 600; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 99px; padding: 3px 10px; color: #334155; }
+  .section { margin-bottom: 13px; }
+  .sec-head { font-size: 9.6pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #0f172a; border-left: 4px solid ${accent}; padding-left: 9px; margin-bottom: 7px; }
+  .item { margin-bottom: 8px; }
+  .item-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .item-title { font-weight: 700; font-size: 9.9pt; }
+  .item-period { font-size: 8.5pt; font-weight: 700; color: ${accent}; }
+  .item-sub { font-size: 9pt; font-weight: 600; color: #475569; }
+  .bullets { margin-top: 3px; padding-left: 16px; }
+  .bullets li { font-size: 9.2pt; color: #334155; margin-bottom: 2px; }
+  .tag { display: inline-block; font-size: 8.2pt; font-weight: 600; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 3px 9px; margin: 2px 4px 2px 0; }
+  .sk-badge-box { border: 1.5px solid #cbd5e1; background: #f8fafc; border-radius: 12px; padding: 9px 12px; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8pt; font-weight: 800; color: #0f172a; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 8px; border-radius: 99px; font-size: 7.4pt; }
+  .sk-badge-sub { font-size: 8.4pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 5px 7px; }
+  .sk-m-label { font-size: 7.2pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <header class="pop-top">
+    <div class="pop-avatar">
+      ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+    </div>
+    <div class="name">${escapeHtml(cv.fullName)}</div>
+    <div class="role">${escapeHtml(cv.targetPosition)}</div>
+    <div class="pill-bar">
+      ${[cv.phone, cv.email, cv.address].filter(Boolean).map((v) => `<span class="c-pill">${escapeHtml(v)}</span>`).join('')}
+      ${physicalLine ? `<span class="c-pill">${physicalLine}</span>` : ''}
+    </div>
+  </header>
+  ${cv.summary.trim() ? `<section class="section"><div class="sec-head">Ringkasan Profil</div><p style="font-size:9.4pt;color:#334155;text-align:justify;">${escapeHtml(cv.summary)}</p></section>` : ''}
+  ${validExperiences.length > 0 ? `<section class="section"><div class="sec-head">Pengalaman & PKL</div>${validExperiences.map((exp) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(exp.role)}</div><div class="item-period">${escapeHtml(exp.period)}</div></div><div class="item-sub">${escapeHtml(exp.company)}</div>${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</section>` : ''}
+  ${validEducations.length > 0 ? `<section class="section"><div class="sec-head">Pendidikan</div>${validEducations.map((edu) => `<div class="item"><div class="item-head"><div class="item-title">${escapeHtml(edu.schoolName)} — ${escapeHtml(edu.major)}</div><div class="item-period">${escapeHtml(edu.graduationYear)}</div></div>${edu.gpaOrRank ? `<div style="font-size:8.9pt;color:#475569;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}</div>`).join('')}</section>` : ''}
+  <section class="section">
+    <div class="sec-head">Keahlian & Sertifikasi</div>
+    <div>${[...validHard, ...validSoft].map((s) => `<span class="tag">${escapeHtml(s)}</span>`).join('')}</div>
     ${validCerts.length > 0 ? `<div style="font-size:9pt;margin-top:6px;color:#334155;"><strong>Sertifikat:</strong> ${validCerts.map((c) => `${escapeHtml(c.title)} (${escapeHtml(c.year)})`).join(' • ')}</div>` : ''}
   </section>
   ${verificationHtml}

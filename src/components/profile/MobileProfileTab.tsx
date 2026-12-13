@@ -924,7 +924,7 @@ export const MobileProfileTab: React.FC<MobileProfileTabProps> = ({
                 </span>
               </div>
               <p className={`text-[11px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                8 Template HRD-Ready, AI Writer HRD & PDF HD tanpa batas
+                14 Template ATS & Kreatif, AI Writer HRD & PDF HD tanpa batas
               </p>
             </div>
           </div>

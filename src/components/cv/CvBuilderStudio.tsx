@@ -176,6 +176,103 @@ const renderTemplateThumb = (id: CvTemplateId, accent: string, compact = false) 
       </div>
     );
   }
+  if (id === 'kreatif_diagonal') {
+    return (
+      <div className={`${baseCls} flex flex-col`}>
+        <div className="h-[34%] bg-slate-900 p-1 flex items-center justify-between border-b-2" style={{ borderColor: accent }}>
+          <div className="space-y-0.5 flex-1 pr-1">
+            <div className="h-1 w-4/5 bg-white rounded" />
+            <div className="h-0.5 w-1/2 bg-sky-400 rounded" />
+          </div>
+          <div className="w-3.5 h-3.5 rounded-full border" style={{ borderColor: accent }} />
+        </div>
+        <div className="flex-1 p-1.5 flex flex-col gap-1">
+          <div className="h-0.5 w-1/2 rounded" style={{ backgroundColor: accent }} />
+          <div className="h-0.5 w-full bg-slate-300 rounded" />
+          <div className="h-0.5 w-5/6 bg-slate-200 rounded" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_bento') {
+    return (
+      <div className={`${baseCls} bg-slate-100 p-1 flex flex-col gap-1`}>
+        <div className="h-[28%] bg-slate-900 rounded-sm p-1">
+          <div className="h-1 w-2/3 bg-white rounded" />
+        </div>
+        <div className="flex-1 grid grid-cols-12 gap-0.5">
+          <div className="col-span-7 bg-white rounded-sm p-1 space-y-0.5 border border-slate-200">
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+            <div className="h-0.5 w-4/5 bg-slate-200 rounded" />
+          </div>
+          <div className="col-span-5 bg-white rounded-sm p-1 space-y-0.5 border border-slate-200">
+            <div className="h-0.5 w-full rounded" style={{ backgroundColor: accent }} />
+            <div className="h-0.5 w-3/4 bg-slate-200 rounded" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_magazine') {
+    return (
+      <div className={`${baseCls} p-1.5 flex flex-col gap-1`}>
+        <div className="border-b-2 border-slate-900 pb-0.5">
+          <div className="h-1.5 w-3/4 bg-slate-900 rounded" />
+          <div className="h-1 w-1/2 rounded mt-0.5" style={{ backgroundColor: accent }} />
+        </div>
+        <div className="grid grid-cols-4 gap-1 pt-0.5">
+          <div className="text-[6px] font-black leading-none" style={{ color: accent }}>01</div>
+          <div className="col-span-3 space-y-0.5">
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+            <div className="h-0.5 w-3/4 bg-slate-200 rounded" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_ribbon') {
+    return (
+      <div className={`${baseCls} flex`}>
+        <div className="w-[10%] h-full shrink-0" style={{ backgroundColor: accent }} />
+        <div className="flex-1 p-1.5 flex flex-col gap-1">
+          <div className="flex items-center gap-1">
+            <div className="w-3 h-3 rounded-full border shrink-0" style={{ borderColor: accent }} />
+            <div className="h-1 w-3/4 bg-slate-800 rounded" />
+          </div>
+          <div className="h-0.5 w-full bg-slate-300 rounded mt-0.5" />
+          <div className="h-0.5 w-4/5 bg-slate-200 rounded" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_duotone') {
+    return (
+      <div className={`${baseCls} flex`}>
+        <div className="w-[34%] h-full p-1 flex flex-col gap-1" style={{ backgroundColor: accent }}>
+          <div className="w-3 h-3 rounded-sm mx-auto bg-white/40" />
+          <div className="h-0.5 w-full bg-white/60 rounded" />
+          <div className="h-0.5 w-3/4 bg-white/40 rounded" />
+        </div>
+        <div className="flex-1 p-1.5 flex flex-col gap-1">
+          <div className="h-1.5 w-4/5 bg-slate-800 rounded" />
+          <div className="h-0.5 w-full bg-slate-300 rounded mt-0.5" />
+          <div className="h-0.5 w-3/4 bg-slate-200 rounded" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_minimal_pop') {
+    return (
+      <div className={`${baseCls} p-1.5 flex flex-col gap-1`}>
+        <div className="bg-slate-50 border border-slate-200 border-t-2 rounded p-1 flex flex-col items-center gap-0.5" style={{ borderTopColor: accent }}>
+          <div className="w-2.5 h-2.5 rounded-full border" style={{ borderColor: accent }} />
+          <div className="h-1 w-2/3 bg-slate-800 rounded" />
+        </div>
+        <div className="h-0.5 w-full bg-slate-300 rounded" />
+        <div className="h-0.5 w-4/5 bg-slate-200 rounded" />
+      </div>
+    );
+  }
   // ats_industri
   return (
     <div className={`${baseCls} p-1.5 flex flex-col gap-1`}>
@@ -205,7 +302,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
   const [cvData, setCvData] = useState<CvProfileData>(() => createDefaultCvData(activeUser));
   const [isCvPro, setIsCvPro] = useState<boolean>(() => Boolean(isAdmin || activeUser?.isAdmin || activeUser?.cvProUnlocked));
   const [activeEditorTab, setActiveEditorTab] = useState<EditorTab>('template_bio');
-  const [templateCategoryFilter, setTemplateCategoryFilter] = useState<'all' | 'ats' | 'modern' | 'formal'>('all');
+  const [templateCategoryFilter, setTemplateCategoryFilter] = useState<'all' | 'kreatif' | 'ats' | 'modern' | 'formal'>('all');
   const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
 
   // Persistence & UI feedback states
@@ -727,6 +824,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                     {(
                       [
                         { id: 'all', label: `Semua (${CV_TEMPLATE_CATALOG.length})` },
+                        { id: 'kreatif', label: `Kreatif (${CV_TEMPLATE_CATALOG.filter(t => t.category === 'kreatif').length})` },
                         { id: 'ats', label: 'ATS / Pabrik' },
                         { id: 'modern', label: 'Modern' },
                         { id: 'formal', label: 'BUMN / Formal' },
@@ -1638,7 +1736,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
               <span className={`text-[11px] font-extrabold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                 Ganti Desain CV ({CV_TEMPLATE_CATALOG.length} Pilihan)
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 {CV_ACCENT_COLORS.map((c) => (
                   <button
                     key={c.hex}
@@ -1658,8 +1756,40 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
               </div>
             </div>
 
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  { id: 'all', label: `Semua (${CV_TEMPLATE_CATALOG.length})` },
+                  { id: 'kreatif', label: `Kreatif (${CV_TEMPLATE_CATALOG.filter((t) => t.category === 'kreatif').length})` },
+                  { id: 'ats', label: 'ATS' },
+                  { id: 'modern', label: 'Modern' },
+                  { id: 'formal', label: 'BUMN' },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setTemplateCategoryFilter(cat.id);
+                  }}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border whitespace-nowrap transition-colors ${
+                    templateCategoryFilter === cat.id
+                      ? 'bg-brand-600 border-brand-600 text-white'
+                      : isDark
+                      ? 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {CV_TEMPLATE_CATALOG.map((tpl) => {
+              {CV_TEMPLATE_CATALOG.filter(
+                (tpl) => templateCategoryFilter === 'all' || tpl.category === templateCategoryFilter
+              ).map((tpl) => {
                 const selected = cvData.templateId === tpl.id;
                 return (
                   <button
@@ -1723,7 +1853,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                   Aktifkan CV Builder Pro — Sekali Bayar Rp 15.000
                 </div>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Hapus watermark, buka 8 template HRD, AI Writer HRD otomatis & bebas edit/unduh PDF selamanya.
+                  Hapus watermark, buka 14 template HRD & Kreatif, AI Writer otomatis & bebas edit/unduh PDF selamanya.
                 </p>
               </div>
               <button
@@ -1943,7 +2073,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                     </li>
                     <li className="flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                      <span>8 Template HRD (ATS, Modern, Timeline, BUMN, Klasik) + Lencana Skor Tes</span>
+                      <span>14 Template CV (7 Kreatif + ATS/Modern/BUMN) & Lencana Skor Tes</span>
                     </li>
                   </ul>
                 </div>
