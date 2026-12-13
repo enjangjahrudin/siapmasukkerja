@@ -69,9 +69,9 @@ const EDITOR_STEPS: ReadonlyArray<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'template_bio', stepNum: 1, shortLabel: 'Desain & Bio', fullLabel: 'Desain & Biodata', icon: User },
-  { id: 'summary', stepNum: 2, shortLabel: 'Ringkasan', fullLabel: 'Ringkasan Profil', icon: Wand2 },
-  { id: 'experience', stepNum: 3, shortLabel: 'PKL / Kerja', fullLabel: 'Pengalaman & PKL', icon: Briefcase },
-  { id: 'skills_edu', stepNum: 4, shortLabel: 'Skill & Edu', fullLabel: 'Pendidikan, Skill & Hobi', icon: GraduationCap },
+  { id: 'experience', stepNum: 2, shortLabel: 'PKL / Kerja', fullLabel: 'Pengalaman & PKL', icon: Briefcase },
+  { id: 'skills_edu', stepNum: 3, shortLabel: 'Skill & Edu', fullLabel: 'Pendidikan, Skill & Hobi', icon: GraduationCap },
+  { id: 'summary', stepNum: 4, shortLabel: 'Ringkasan', fullLabel: 'Ringkasan Profil', icon: Wand2 },
   { id: 'audit', stepNum: 5, shortLabel: 'Audit HRD', fullLabel: 'Audit Kesiapan HRD', icon: Award },
 ];
 
@@ -1293,14 +1293,14 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
             </div>
           )}
 
-          {/* TAB 2: SUMMARY + AI WRITER */}
+          {/* STEP 4: SUMMARY + AI WRITER */}
           {activeEditorTab === 'summary' && (
             <div className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${cardBg}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-extrabold">Ringkasan Profil (Tentang Saya)</h2>
                   <p className="text-[11px] text-slate-400">
-                    Bagian pertama yang dibaca HRD dalam 6 detik pertama. Tonjolkan jurusan, etos SOP/5R, dan kesiapan kerja.
+                    Bagian pertama yang dibaca HRD dalam 6 detik pertama. AI HRD otomatis merangkum data Biodata, Tempat PKL, Pendidikan &amp; Skill dari Langkah 1–3.
                   </p>
                 </div>
                 <button
@@ -1335,7 +1335,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
             </div>
           )}
 
-          {/* TAB 3: EXPERIENCES / PKL */}
+          {/* STEP 2: EXPERIENCES / PKL */}
           {activeEditorTab === 'experience' && (
             <div className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${cardBg}`}>
               <div className="flex items-center justify-between gap-2">
@@ -1483,7 +1483,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
             </div>
           )}
 
-          {/* TAB 4: EDUCATION, SKILLS, CERTIFICATIONS */}
+          {/* STEP 3: EDUCATION, SKILLS, CERTIFICATIONS */}
           {activeEditorTab === 'skills_edu' && (
             <div className={`rounded-2xl border p-4 sm:p-5 space-y-5 ${cardBg}`}>
               {/* Education */}
