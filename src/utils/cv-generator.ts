@@ -1,0 +1,1036 @@
+import html2pdf from 'html2pdf.js';
+import { RegisteredUser } from './auth-storage';
+import { calculateCompositeScore, calculateOverallStatus } from './pdf-report-generator';
+import { TargetRole } from '../types';
+
+export type CvTemplateId = 'ats_industri' | 'modern_pro' | 'eksekutif_bumn';
+
+export interface CvExperienceItem {
+  id: string;
+  role: string;
+  company: string;
+  location: string;
+  period: string;
+  bullets: string[];
+}
+
+export interface CvEducationItem {
+  id: string;
+  schoolName: string;
+  major: string;
+  graduationYear: string;
+  gpaOrRank: string;
+}
+
+export interface CvCertificationItem {
+  id: string;
+  title: string;
+  issuer: string;
+  year: string;
+}
+
+export interface CvProfileData {
+  templateId: CvTemplateId;
+  accentColor: string;
+  fullName: string;
+  targetPosition: string;
+  phone: string;
+  email: string;
+  address: string;
+  birthPlaceDate: string;
+  gender: 'Laki-laki' | 'Perempuan';
+  heightCm: string;
+  weightKg: string;
+  photoUrl: string;
+  linkedinOrPortfolio: string;
+  showPhysicalSpecs: boolean;
+  showSiapKerjaBadge: boolean;
+  summary: string;
+  experiences: CvExperienceItem[];
+  educations: CvEducationItem[];
+  hardSkills: string[];
+  softSkills: string[];
+  certifications: CvCertificationItem[];
+  organizations: string[];
+  languages: string[];
+}
+
+export interface CvReadinessItem {
+  id: string;
+  label: string;
+  passed: boolean;
+  points: number;
+  maxPoints: number;
+  tip: string;
+}
+
+export interface CvReadinessReport {
+  score: number;
+  gradeLabel: string;
+  items: CvReadinessItem[];
+}
+
+const ROLE_DEFAULT_POSITION: Record<TargetRole, string> = {
+  operator: 'Operator Produksi / Assembling Manufaktur',
+  qc: 'Staff Quality Control (QC) & Inspeksi Mutu',
+  maintenance: 'Teknisi Maintenance / Pemeliharaan Mesin',
+  logistics: 'Staff Logistik, Gudang & Distribusi',
+};
+
+const ROLE_DEFAULT_SKILLS: Record<TargetRole, string[]> = {
+  operator: ['Pengoperasian Mesin Produksi', 'Standar SOP & 5R / 5S', 'Keselamatan Kerja (K3)', 'Alat Ukur Dasar (Jangka Sorong)'],
+  qc: ['Inspeksi Visual & Dimensi (OK/NG)', 'Jangka Sorong & Mikrometer', 'Standar Kualitas ISO & 5R', 'Pencatatan Log QC Excel'],
+  maintenance: ['Preventive & Corrective Maintenance', 'Membaca Wiring / Gambar Teknik', 'Multimeter & Alat Ukur Mekanik', 'Troubleshooting Sistem Mesin'],
+  logistics: ['Manajemen Stok FIFO / FEFO', 'Input Data Warehouse (Excel)', 'Packing & Checking Surat Jalan', 'Keselamatan Area Gudang (K3)'],
+};
+
+export function createDefaultCvData(user: RegisteredUser | null): CvProfileData {
+  const role: TargetRole = user?.targetRole || 'operator';
+  const defaultPos = ROLE_DEFAULT_POSITION[role] || ROLE_DEFAULT_POSITION.operator;
+  const schoolName = user?.school || 'SMK Negeri / Swasta';
+  const majorName = user?.major || 'Teknik Mesin / Industri';
+  const currentYear = String(new Date().getFullYear());
+
+  return {
+    templateId: 'ats_industri',
+    accentColor: '#0270c7',
+    fullName: user?.name || 'Nama Lengkap Anda',
+    targetPosition: defaultPos,
+    phone: user?.phone || '0812-xxxx-xxxx',
+    email: user?.email || 'email@contoh.com',
+    address: user?.address || 'Karawang / Jawa Barat',
+    birthPlaceDate: '',
+    gender: user?.gender || 'Laki-laki',
+    heightCm: user?.height ? String(user.height) : '',
+    weightKg: user?.weight ? String(user.weight) : '',
+    photoUrl: user?.avatarUrl || '',
+    linkedinOrPortfolio: '',
+    showPhysicalSpecs: true,
+    showSiapKerjaBadge: true,
+    summary: `Lulusan ${schoolName} jurusan ${majorName} yang disiplin, cekatan, dan terbiasa bekerja mengikuti prosedur operasional (SOP), budaya 5R, serta standar keselamatan kerja (K3). Siap berkontribusi sebagai ${defaultPos}, bekerja dalam sistem shift, serta menjaga ketelitian dan target mutu perusahaan.`,
+    experiences: [
+      {
+        id: 'exp-1',
+        role: 'Peserta Praktik Kerja Lapangan (PKL)',
+        company: 'Bengkel / Perusahaan Mitra Industri',
+        location: user?.address ? user.address.split(',')[0].trim() : 'Kawasan Industri',
+        period: '3 Bulan (Sem. Genap)',
+        bullets: [
+          'Mendukung proses operasional dan pemeliharaan area kerja sesuai SOP dan standar 5R.',
+          'Membantu pemeriksaan kelayakan alat serta menjaga kerapian dan keselamatan kerja (K3).',
+          'Bekerja sama dengan tim teknisi dalam menyelesaikan target pekerjaan harian tepat waktu.',
+        ],
+      },
+    ],
+    educations: [
+      {
+        id: 'edu-1',
+        schoolName,
+        major: majorName,
+        graduationYear: currentYear,
+        gpaOrRank: 'Lulus Baik · Aktif Praktik Bengkel',
+      },
+    ],
+    hardSkills: [...(ROLE_DEFAULT_SKILLS[role] || ROLE_DEFAULT_SKILLS.operator)],
+    softSkills: ['Disiplin & Tepat Waktu', 'Ketelitian Tinggi', 'Siap Kerja Shift', 'Kerja Sama Tim'],
+    certifications: [
+      {
+        id: 'cert-1',
+        title: `Uji Kompetensi Keahlian (UKK) — ${majorName}`,
+        issuer: 'LSP / Sekolah Mitra Industri',
+        year: currentYear,
+      },
+    ],
+    organizations: ['Anggota Ekstrakurikuler / OSIS / BKK Sekolah'],
+    languages: ['Bahasa Indonesia (Aktif)', 'Bahasa Inggris (Dasar Kerja)'],
+  };
+}
+
+export function evaluateCvReadiness(cv: CvProfileData, user: RegisteredUser | null): CvReadinessReport {
+  const hasContact = Boolean(
+    cv.fullName.trim().length >= 3 &&
+      cv.phone.trim().length >= 8 &&
+      cv.email.includes('@') &&
+      cv.address.trim().length >= 4 &&
+      cv.targetPosition.trim().length >= 3
+  );
+  const contactPoints =
+    (cv.fullName.trim().length >= 3 ? 4 : 0) +
+    (cv.phone.trim().length >= 8 ? 4 : 0) +
+    (cv.email.includes('@') ? 4 : 0) +
+    (cv.address.trim().length >= 4 ? 4 : 0) +
+    (cv.targetPosition.trim().length >= 3 ? 4 : 0);
+
+  const summaryLen = cv.summary.trim().length;
+  const summaryPoints = summaryLen >= 130 ? 20 : summaryLen >= 60 ? 12 : summaryLen > 15 ? 6 : 0;
+
+  const validExps = cv.experiences.filter((e) => e.role.trim() && e.company.trim());
+  const hasRichBullets = validExps.some((e) => e.bullets.filter((b) => b.trim().length > 12).length >= 2);
+  const expPoints = validExps.length > 0 ? (hasRichBullets ? 25 : 15) : 0;
+
+  const totalSkills = cv.hardSkills.filter(Boolean).length + cv.softSkills.filter(Boolean).length;
+  const validCerts = cv.certifications.filter((c) => c.title.trim()).length;
+  const skillCertPoints =
+    (totalSkills >= 6 ? 12 : totalSkills >= 3 ? 7 : 2) +
+    (validCerts >= 1 ? 8 : 0);
+
+  const validEdu = cv.educations.some((e) => e.schoolName.trim() && e.major.trim());
+  const compositeScore = user ? calculateCompositeScore(user) : 0;
+  const eduBadgePoints =
+    (validEdu ? 10 : 0) +
+    (cv.showSiapKerjaBadge && compositeScore > 0 ? 5 : validEdu && cv.showSiapKerjaBadge ? 3 : 0);
+
+  const items: CvReadinessItem[] = [
+    {
+      id: 'contact',
+      label: 'Identitas, Kontak & Posisi Target',
+      passed: hasContact,
+      points: contactPoints,
+      maxPoints: 20,
+      tip: 'Pastikan nomor WA, email aktif, domisili, dan posisi yang dilamar terisi jelas.',
+    },
+    {
+      id: 'summary',
+      label: 'Ringkasan Profil HRD-Ready',
+      passed: summaryPoints >= 18,
+      points: summaryPoints,
+      maxPoints: 20,
+      tip: 'Tulis 2-4 kalimat padat soal kompetensi jurusan, kesiapan shift, dan etos kerja.',
+    },
+    {
+      id: 'experience',
+      label: 'Pengalaman PKL / Kerja & Poin Hasil',
+      passed: expPoints === 25,
+      points: expPoints,
+      maxPoints: 25,
+      tip: 'Cantumkan minimal 1 pengalaman PKL/kerja beserta minimal 2 poin tugas aktif.',
+    },
+    {
+      id: 'skills',
+      label: 'Keahlian ATS & Sertifikat Pendukung',
+      passed: skillCertPoints >= 16,
+      points: skillCertPoints,
+      maxPoints: 20,
+      tip: 'Isi minimal 6 skill (hard + soft) dan 1 sertifikat pelatihan/UKK.',
+    },
+    {
+      id: 'edu',
+      label: 'Pendidikan & Daya Dukung Skor Tes',
+      passed: eduBadgePoints >= 13,
+      points: eduBadgePoints,
+      maxPoints: 15,
+      tip: 'Lengkapi data SMK serta aktifkan Lencana Skor Tes SiapKerja.',
+    },
+  ];
+
+  const score = Math.min(100, items.reduce((acc, it) => acc + it.points, 0));
+  const gradeLabel =
+    score >= 85
+      ? 'Sangat Siap Dilamar (Standar HRD)'
+      : score >= 65
+      ? 'Cukup Siap — Bisa Dipertajam'
+      : 'Perlu Dilengkapi Sebelum Dikirim';
+
+  return { score, gradeLabel, items };
+}
+
+function escapeHtml(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  return String(val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderPhysicalSpecsLine(cv: CvProfileData): string {
+  if (!cv.showPhysicalSpecs) return '';
+  const parts: string[] = [];
+  if (cv.birthPlaceDate.trim()) parts.push(`TTL: ${escapeHtml(cv.birthPlaceDate.trim())}`);
+  if (cv.gender) parts.push(`Gender: ${escapeHtml(cv.gender)}`);
+  if (cv.heightCm.trim() || cv.weightKg.trim()) {
+    const tb = cv.heightCm.trim() ? `${escapeHtml(cv.heightCm.trim())} cm` : '-';
+    const bb = cv.weightKg.trim() ? `${escapeHtml(cv.weightKg.trim())} kg` : '-';
+    parts.push(`TB / BB: ${tb} / ${bb}`);
+  }
+  return parts.join('  •  ');
+}
+
+function renderSiapKerjaVerificationBox(cv: CvProfileData, user: RegisteredUser | null): string {
+  if (!cv.showSiapKerjaBadge || !user) return '';
+  const composite = calculateCompositeScore(user);
+  const status = calculateOverallStatus(user);
+
+  const metrics: { label: string; value: string }[] = [];
+  if (user.kraepelinScore?.panker !== undefined) {
+    metrics.push({
+      label: 'Kraepelin (Panker / Janker)',
+      value: `${user.kraepelinScore.panker} / ${user.kraepelinScore.janker ?? 0}%`,
+    });
+  }
+  if (user.qcAccuracy !== undefined && user.qcAccuracy !== null) {
+    metrics.push({ label: 'Ketelitian Kode QC', value: `${Math.round(user.qcAccuracy)}%` });
+  }
+  if (user.mechanicalScore !== undefined && user.mechanicalScore !== null) {
+    metrics.push({ label: 'Mekanika Bennett', value: `${Math.round(user.mechanicalScore)}%` });
+  }
+  if (user.psychotestScore !== undefined && user.psychotestScore !== null) {
+    metrics.push({ label: 'Psikotes Penalaran', value: `${Math.round(user.psychotestScore)}%` });
+  }
+  if (user.interviewScore !== undefined && user.interviewScore !== null) {
+    metrics.push({ label: 'AI Interview HRD', value: `${Math.round(user.interviewScore)}%` });
+  }
+
+  if (metrics.length === 0 && composite <= 0) {
+    return `
+      <div class="sk-badge-box">
+        <div class="sk-badge-head">
+          <span>DAYA DUKUNG VERIFIKASI SIAPKERJA</span>
+          <span class="sk-pill">TERDAFTAR BKK DIGITAL</span>
+        </div>
+        <div class="sk-badge-sub">Kandidat aktif berlatih simulasi tes seleksi industri pada platform SMK - Siap Masuk Kerja (${escapeHtml(user.id)}).</div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="sk-badge-box">
+      <div class="sk-badge-head">
+        <span>VERIFIKASI KESIAPAN TES · SMK SIAP MASUK KERJA</span>
+        <span class="sk-pill">${escapeHtml(status.toUpperCase())} · SKOR ${composite}</span>
+      </div>
+      <div class="sk-metrics-grid">
+        ${metrics
+          .slice(0, 4)
+          .map(
+            (m) => `
+          <div class="sk-metric">
+            <div class="sk-m-label">${escapeHtml(m.label)}</div>
+            <div class="sk-m-val">${escapeHtml(m.value)}</div>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+function getWatermarkCssAndOverlay(enabled: boolean): { css: string; html: string } {
+  if (!enabled) return { css: '', html: '' };
+  return {
+    css: `
+      .cv-watermark-layer {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 9999;
+        overflow: hidden;
+        display: flex;
+        flex-wrap: wrap;
+        align-content: space-around;
+        justify-content: space-around;
+        transform: rotate(-28deg) scale(1.25);
+        opacity: 0.14;
+      }
+      .cv-watermark-item {
+        font-size: 16px;
+        font-weight: 800;
+        letter-spacing: 2.5px;
+        color: #0f172a;
+        padding: 36px 28px;
+        white-space: nowrap;
+        text-transform: uppercase;
+      }
+    `,
+    html: `
+      <div class="cv-watermark-layer" aria-hidden="true">
+        ${Array.from({ length: 12 })
+          .map(() => '<div class="cv-watermark-item">PREVIEW · AKTIFKAN CV PRO</div>')
+          .join('')}
+      </div>
+    `,
+  };
+}
+
+export function buildCvDocumentHtml(
+  cv: CvProfileData,
+  user: RegisteredUser | null,
+  options?: { watermark?: boolean }
+): string {
+  const watermark = Boolean(options?.watermark);
+  const wm = getWatermarkCssAndOverlay(watermark);
+  const accent = /^#[0-9A-Fa-f]{6}$/.test(cv.accentColor || '') ? cv.accentColor : '#0270c7';
+  const physicalLine = renderPhysicalSpecsLine(cv);
+  const verificationHtml = renderSiapKerjaVerificationBox(cv, user);
+
+  const validExperiences = cv.experiences.filter((e) => e.role.trim() || e.company.trim());
+  const validEducations = cv.educations.filter((e) => e.schoolName.trim() || e.major.trim());
+  const validCerts = cv.certifications.filter((c) => c.title.trim());
+  const validOrgs = cv.organizations.filter((o) => o.trim());
+  const validLangs = cv.languages.filter((l) => l.trim());
+  const validHard = cv.hardSkills.filter((s) => s.trim());
+  const validSoft = cv.softSkills.filter((s) => s.trim());
+
+  const commonHead = `
+    <meta charset="UTF-8" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <title>CV - ${escapeHtml(cv.fullName)}</title>
+  `;
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 1: ATS INDUSTRI / PABRIK (CLEAN SINGLE COLUMN)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'ats_industri') {
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 12mm 14mm; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 10.2pt;
+    line-height: 1.46;
+    padding: 26px 32px;
+    width: 794px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .header {
+    border-bottom: 2.5px solid #0f172a;
+    padding-bottom: 11px;
+    margin-bottom: 13px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .name { font-size: 20pt; font-weight: 800; letter-spacing: -0.4px; color: #0f172a; text-transform: uppercase; line-height: 1.1; }
+  .role { font-size: 11pt; font-weight: 700; color: ${accent}; margin-top: 4px; }
+  .contact-line { font-size: 9.2pt; color: #334155; margin-top: 6px; font-weight: 500; }
+  .phys-line { font-size: 8.8pt; color: #475569; margin-top: 3px; font-weight: 600; }
+  .photo-box {
+    width: 78px;
+    height: 98px;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1.5px solid #cbd5e1;
+    flex-shrink: 0;
+  }
+  .photo-box img { width: 100%; height: 100%; object-fit: cover; }
+  .section { margin-bottom: 12px; page-break-inside: avoid; }
+  .sec-title {
+    font-size: 9.8pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.9px;
+    color: #0f172a;
+    border-bottom: 1.5px solid ${accent};
+    padding-bottom: 3px;
+    margin-bottom: 7px;
+  }
+  .summary-text { font-size: 9.8pt; color: #1e293b; text-align: justify; }
+  .item { margin-bottom: 8px; }
+  .item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .item-title { font-weight: 700; font-size: 10.2pt; color: #0f172a; }
+  .item-period { font-size: 9pt; font-weight: 600; color: #475569; white-space: nowrap; }
+  .item-sub { font-size: 9.4pt; font-weight: 600; color: ${accent}; margin-top: 1px; }
+  .bullets { margin-top: 4px; padding-left: 16px; }
+  .bullets li { font-size: 9.5pt; color: #1e293b; margin-bottom: 2.5px; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .skill-list { font-size: 9.4pt; color: #1e293b; }
+  .skill-list strong { color: #0f172a; }
+  .sk-badge-box {
+    margin-top: 10px;
+    border: 1.5px solid #bae6fd;
+    background: #f8fafc;
+    border-radius: 8px;
+    padding: 9px 12px;
+    page-break-inside: avoid;
+  }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8.4pt; font-weight: 800; color: #0369a1; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .sk-pill { background: #0f172a; color: #ffffff; padding: 2px 7px; border-radius: 99px; font-size: 7.8pt; }
+  .sk-badge-sub { font-size: 8.8pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .sk-metric { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 7px; }
+  .sk-m-label { font-size: 7.4pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9.4pt; color: #0f172a; font-weight: 800; margin-top: 1px; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <header class="header">
+    <div>
+      <div class="name">${escapeHtml(cv.fullName)}</div>
+      <div class="role">${escapeHtml(cv.targetPosition)}</div>
+      <div class="contact-line">
+        ${[cv.phone, cv.email, cv.address, cv.linkedinOrPortfolio].filter(Boolean).map(escapeHtml).join('  |  ')}
+      </div>
+      ${physicalLine ? `<div class="phys-line">${physicalLine}</div>` : ''}
+    </div>
+    ${cv.photoUrl ? `<div class="photo-box"><img src="${escapeHtml(cv.photoUrl)}" alt="Foto Kandidat" /></div>` : ''}
+  </header>
+
+  ${cv.summary.trim() ? `
+  <section class="section">
+    <div class="sec-title">Ringkasan Profil</div>
+    <p class="summary-text">${escapeHtml(cv.summary)}</p>
+  </section>` : ''}
+
+  ${validExperiences.length > 0 ? `
+  <section class="section">
+    <div class="sec-title">Pengalaman Kerja & Praktik Industri (PKL)</div>
+    ${validExperiences.map((exp) => `
+      <div class="item">
+        <div class="item-head">
+          <div class="item-title">${escapeHtml(exp.role)}</div>
+          <div class="item-period">${escapeHtml(exp.period)}</div>
+        </div>
+        <div class="item-sub">${escapeHtml(exp.company)}${exp.location ? ` — ${escapeHtml(exp.location)}` : ''}</div>
+        ${exp.bullets.filter((b) => b.trim()).length > 0 ? `
+          <ul class="bullets">
+            ${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}
+          </ul>
+        ` : ''}
+      </div>
+    `).join('')}
+  </section>` : ''}
+
+  ${validEducations.length > 0 ? `
+  <section class="section">
+    <div class="sec-title">Pendidikan</div>
+    ${validEducations.map((edu) => `
+      <div class="item">
+        <div class="item-head">
+          <div class="item-title">${escapeHtml(edu.schoolName)} — ${escapeHtml(edu.major)}</div>
+          <div class="item-period">${escapeHtml(edu.graduationYear)}</div>
+        </div>
+        ${edu.gpaOrRank ? `<div class="item-sub" style="color:#475569;font-weight:500;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}
+      </div>
+    `).join('')}
+  </section>` : ''}
+
+  ${(validHard.length > 0 || validSoft.length > 0) ? `
+  <section class="section">
+    <div class="sec-title">Keahlian & Kompetensi</div>
+    <div class="two-col">
+      ${validHard.length > 0 ? `<div class="skill-list"><strong>Teknis / Hard Skills:</strong><br/>${validHard.map(escapeHtml).join(' • ')}</div>` : ''}
+      ${validSoft.length > 0 ? `<div class="skill-list"><strong>Sikap Kerja / Soft Skills:</strong><br/>${validSoft.map(escapeHtml).join(' • ')}</div>` : ''}
+    </div>
+  </section>` : ''}
+
+  ${(validCerts.length > 0 || validOrgs.length > 0 || validLangs.length > 0) ? `
+  <section class="section">
+    <div class="sec-title">Sertifikasi & Informasi Tambahan</div>
+    ${validCerts.map((c) => `
+      <div class="item-head" style="margin-bottom:3px;">
+        <span style="font-size:9.5pt;font-weight:600;">• ${escapeHtml(c.title)} <span style="color:#475569;font-weight:500;">(${escapeHtml(c.issuer)})</span></span>
+        <span class="item-period">${escapeHtml(c.year)}</span>
+      </div>
+    `).join('')}
+    ${validOrgs.length > 0 ? `<div style="font-size:9.3pt;margin-top:4px;"><strong>Organisasi:</strong> ${validOrgs.map(escapeHtml).join(', ')}</div>` : ''}
+    ${validLangs.length > 0 ? `<div style="font-size:9.3pt;margin-top:2px;"><strong>Bahasa:</strong> ${validLangs.map(escapeHtml).join(', ')}</div>` : ''}
+  </section>` : ''}
+
+  ${verificationHtml}
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 2: MODERN PROFESIONAL BERFOTO (2-COLUMN SIDEBAR)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'modern_pro') {
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 9.8pt;
+    line-height: 1.44;
+    width: 794px;
+    min-height: 1122px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .layout { display: grid; grid-template-columns: 245px 1fr; min-height: 1122px; }
+  .sidebar {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 26px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .avatar-wrap {
+    width: 118px;
+    height: 142px;
+    margin: 0 auto;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 3px solid ${accent};
+    background: #1e293b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28pt;
+    font-weight: 800;
+    color: #94a3b8;
+  }
+  .avatar-wrap img { width: 100%; height: 100%; object-fit: cover; }
+  .sb-block-title {
+    font-size: 8.6pt;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #38bdf8;
+    border-bottom: 1px solid #334155;
+    padding-bottom: 4px;
+    margin-bottom: 7px;
+  }
+  .sb-item { font-size: 8.8pt; margin-bottom: 5px; word-break: break-word; color: #cbd5e1; }
+  .sb-label { font-size: 7.6pt; text-transform: uppercase; color: #94a3b8; display: block; font-weight: 700; }
+  .chip-wrap { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip {
+    font-size: 8.2pt;
+    background: #1e293b;
+    border: 1px solid #334155;
+    color: #f8fafc;
+    padding: 3px 7px;
+    border-radius: 5px;
+    font-weight: 600;
+  }
+  .main { padding: 28px 28px 24px 26px; display: flex; flex-direction: column; gap: 13px; }
+  .main-name { font-size: 21pt; font-weight: 800; color: #0f172a; line-height: 1.1; letter-spacing: -0.5px; }
+  .main-role { font-size: 11pt; font-weight: 700; color: ${accent}; margin-top: 4px; }
+  .main-rule { height: 3px; width: 52px; background: ${accent}; margin-top: 8px; border-radius: 3px; }
+  .sec-title {
+    font-size: 10pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #0f172a;
+    border-bottom: 1.5px solid #e2e8f0;
+    padding-bottom: 3px;
+    margin-bottom: 7px;
+  }
+  .item { margin-bottom: 9px; }
+  .item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .item-title { font-weight: 700; font-size: 10pt; color: #0f172a; }
+  .item-period { font-size: 8.6pt; font-weight: 700; color: #64748b; white-space: nowrap; }
+  .item-sub { font-size: 9.2pt; font-weight: 600; color: ${accent}; }
+  .bullets { margin-top: 4px; padding-left: 15px; }
+  .bullets li { font-size: 9.2pt; color: #334155; margin-bottom: 2.5px; }
+  .sk-badge-box {
+    margin-top: 4px;
+    border: 1.5px solid #bae6fd;
+    background: #f0f9ff;
+    border-radius: 8px;
+    padding: 9px 11px;
+  }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8pt; font-weight: 800; color: #0369a1; margin-bottom: 6px; }
+  .sk-pill { background: #0f172a; color: #fff; padding: 2px 7px; border-radius: 99px; font-size: 7.4pt; }
+  .sk-badge-sub { font-size: 8.4pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px 7px; }
+  .sk-m-label { font-size: 7.2pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="avatar-wrap">
+        ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+      </div>
+
+      <div>
+        <div class="sb-block-title">Kontak</div>
+        ${cv.phone ? `<div class="sb-item"><span class="sb-label">WhatsApp / HP</span>${escapeHtml(cv.phone)}</div>` : ''}
+        ${cv.email ? `<div class="sb-item"><span class="sb-label">Email</span>${escapeHtml(cv.email)}</div>` : ''}
+        ${cv.address ? `<div class="sb-item"><span class="sb-label">Domisili</span>${escapeHtml(cv.address)}</div>` : ''}
+        ${cv.linkedinOrPortfolio ? `<div class="sb-item"><span class="sb-label">Portofolio</span>${escapeHtml(cv.linkedinOrPortfolio)}</div>` : ''}
+      </div>
+
+      ${cv.showPhysicalSpecs && (cv.birthPlaceDate || cv.heightCm || cv.weightKg || cv.gender) ? `
+      <div>
+        <div class="sb-block-title">Data Pribadi</div>
+        ${cv.birthPlaceDate ? `<div class="sb-item"><span class="sb-label">TTL</span>${escapeHtml(cv.birthPlaceDate)}</div>` : ''}
+        <div class="sb-item"><span class="sb-label">Jenis Kelamin</span>${escapeHtml(cv.gender)}</div>
+        ${(cv.heightCm || cv.weightKg) ? `<div class="sb-item"><span class="sb-label">Tinggi / Berat</span>${escapeHtml(cv.heightCm || '-')} cm / ${escapeHtml(cv.weightKg || '-')} kg</div>` : ''}
+      </div>` : ''}
+
+      ${validHard.length > 0 ? `
+      <div>
+        <div class="sb-block-title">Keahlian Teknis</div>
+        <div class="chip-wrap">${validHard.map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join('')}</div>
+      </div>` : ''}
+
+      ${validSoft.length > 0 ? `
+      <div>
+        <div class="sb-block-title">Karakter Kerja</div>
+        <div class="chip-wrap">${validSoft.map((s) => `<span class="chip">${escapeHtml(s)}</span>`).join('')}</div>
+      </div>` : ''}
+
+      ${validLangs.length > 0 ? `
+      <div>
+        <div class="sb-block-title">Bahasa</div>
+        ${validLangs.map((l) => `<div class="sb-item">• ${escapeHtml(l)}</div>`).join('')}
+      </div>` : ''}
+    </aside>
+
+    <main class="main">
+      <div>
+        <div class="main-name">${escapeHtml(cv.fullName)}</div>
+        <div class="main-role">${escapeHtml(cv.targetPosition)}</div>
+        <div class="main-rule"></div>
+      </div>
+
+      ${cv.summary.trim() ? `
+      <section>
+        <div class="sec-title">Profil Singkat</div>
+        <p style="font-size:9.5pt;color:#334155;text-align:justify;">${escapeHtml(cv.summary)}</p>
+      </section>` : ''}
+
+      ${validExperiences.length > 0 ? `
+      <section>
+        <div class="sec-title">Pengalaman & PKL</div>
+        ${validExperiences.map((exp) => `
+          <div class="item">
+            <div class="item-head">
+              <div class="item-title">${escapeHtml(exp.role)}</div>
+              <div class="item-period">${escapeHtml(exp.period)}</div>
+            </div>
+            <div class="item-sub">${escapeHtml(exp.company)}${exp.location ? ` · ${escapeHtml(exp.location)}` : ''}</div>
+            ${exp.bullets.filter((b) => b.trim()).length > 0 ? `
+              <ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>
+            ` : ''}
+          </div>
+        `).join('')}
+      </section>` : ''}
+
+      ${validEducations.length > 0 ? `
+      <section>
+        <div class="sec-title">Pendidikan</div>
+        ${validEducations.map((edu) => `
+          <div class="item">
+            <div class="item-head">
+              <div class="item-title">${escapeHtml(edu.schoolName)}</div>
+              <div class="item-period">${escapeHtml(edu.graduationYear)}</div>
+            </div>
+            <div class="item-sub">${escapeHtml(edu.major)}</div>
+            ${edu.gpaOrRank ? `<div style="font-size:8.8pt;color:#475569;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}
+          </div>
+        `).join('')}
+      </section>` : ''}
+
+      ${(validCerts.length > 0 || validOrgs.length > 0) ? `
+      <section>
+        <div class="sec-title">Sertifikasi & Organisasi</div>
+        ${validCerts.map((c) => `
+          <div class="item-head" style="margin-bottom:3px;">
+            <span style="font-size:9.2pt;font-weight:600;">• ${escapeHtml(c.title)} (${escapeHtml(c.issuer)})</span>
+            <span class="item-period">${escapeHtml(c.year)}</span>
+          </div>
+        `).join('')}
+        ${validOrgs.length > 0 ? `<div style="font-size:9pt;color:#334155;margin-top:4px;"><strong>Organisasi:</strong> ${validOrgs.map(escapeHtml).join(', ')}</div>` : ''}
+      </section>` : ''}
+
+      ${verificationHtml}
+    </main>
+  </div>
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 3: EKSEKUTIF BUMN / KORPORAT (NAVY HEADER BAND)
+  // --------------------------------------------------------------------------
+  return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 10pt;
+    line-height: 1.46;
+    width: 794px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .hero-band {
+    background: #0f172a;
+    color: #ffffff;
+    padding: 24px 32px;
+    border-bottom: 4px solid ${accent};
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 18px;
+  }
+  .hero-name { font-size: 21pt; font-weight: 800; letter-spacing: -0.4px; }
+  .hero-role { font-size: 11pt; font-weight: 700; color: #38bdf8; margin-top: 3px; }
+  .hero-contact { font-size: 8.9pt; color: #cbd5e1; margin-top: 7px; }
+  .hero-phys { font-size: 8.5pt; color: #94a3b8; margin-top: 3px; }
+  .hero-photo {
+    width: 80px;
+    height: 98px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 2px solid rgba(255,255,255,0.28);
+    flex-shrink: 0;
+  }
+  .hero-photo img { width: 100%; height: 100%; object-fit: cover; }
+  .content { padding: 22px 32px 26px; display: flex; flex-direction: column; gap: 13px; }
+  .sec-title {
+    font-size: 9.6pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.9px;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 7px;
+  }
+  .sec-title::after { content: ''; flex: 1; height: 1px; background: #cbd5e1; }
+  .comp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .comp-pill {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-left: 3px solid ${accent};
+    padding: 5px 8px;
+    font-size: 8.8pt;
+    font-weight: 600;
+    border-radius: 4px;
+  }
+  .item { margin-bottom: 8px; }
+  .item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .item-title { font-weight: 700; font-size: 10pt; color: #0f172a; }
+  .item-period { font-size: 8.8pt; font-weight: 600; color: #475569; }
+  .item-sub { font-size: 9.2pt; font-weight: 600; color: ${accent}; }
+  .bullets { margin-top: 3px; padding-left: 16px; }
+  .bullets li { font-size: 9.4pt; color: #1e293b; margin-bottom: 2px; }
+  .sk-badge-box {
+    border: 1.5px solid #cbd5e1;
+    border-left: 4px solid ${accent};
+    background: #f8fafc;
+    border-radius: 6px;
+    padding: 9px 12px;
+  }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 8.2pt; font-weight: 800; color: #0f172a; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 8px; border-radius: 4px; font-size: 7.6pt; }
+  .sk-badge-sub { font-size: 8.6pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 5px; padding: 5px 7px; }
+  .sk-m-label { font-size: 7.2pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 9.2pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <header class="hero-band">
+    <div>
+      <div class="hero-name">${escapeHtml(cv.fullName)}</div>
+      <div class="hero-role">${escapeHtml(cv.targetPosition)}</div>
+      <div class="hero-contact">${[cv.phone, cv.email, cv.address].filter(Boolean).map(escapeHtml).join('  •  ')}</div>
+      ${physicalLine ? `<div class="hero-phys">${physicalLine}</div>` : ''}
+    </div>
+    ${cv.photoUrl ? `<div class="hero-photo"><img src="${escapeHtml(cv.photoUrl)}" alt="Foto" /></div>` : ''}
+  </header>
+
+  <div class="content">
+    ${cv.summary.trim() ? `
+    <section>
+      <div class="sec-title">Ringkasan Eksekutif</div>
+      <p style="font-size:9.6pt;color:#1e293b;text-align:justify;">${escapeHtml(cv.summary)}</p>
+    </section>` : ''}
+
+    ${(validHard.length > 0 || validSoft.length > 0) ? `
+    <section>
+      <div class="sec-title">Kompetensi Inti</div>
+      <div class="comp-grid">
+        ${[...validHard, ...validSoft].slice(0, 9).map((s) => `<div class="comp-pill">${escapeHtml(s)}</div>`).join('')}
+      </div>
+    </section>` : ''}
+
+    ${validExperiences.length > 0 ? `
+    <section>
+      <div class="sec-title">Pengalaman Kerja & PKL</div>
+      ${validExperiences.map((exp) => `
+        <div class="item">
+          <div class="item-head">
+            <div class="item-title">${escapeHtml(exp.role)}</div>
+            <div class="item-period">${escapeHtml(exp.period)}</div>
+          </div>
+          <div class="item-sub">${escapeHtml(exp.company)}${exp.location ? ` — ${escapeHtml(exp.location)}` : ''}</div>
+          ${exp.bullets.filter((b) => b.trim()).length > 0 ? `
+            <ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>
+          ` : ''}
+        </div>
+      `).join('')}
+    </section>` : ''}
+
+    ${validEducations.length > 0 ? `
+    <section>
+      <div class="sec-title">Riwayat Pendidikan</div>
+      ${validEducations.map((edu) => `
+        <div class="item">
+          <div class="item-head">
+            <div class="item-title">${escapeHtml(edu.schoolName)} — ${escapeHtml(edu.major)}</div>
+            <div class="item-period">${escapeHtml(edu.graduationYear)}</div>
+          </div>
+          ${edu.gpaOrRank ? `<div style="font-size:9pt;color:#475569;">${escapeHtml(edu.gpaOrRank)}</div>` : ''}
+        </div>
+      `).join('')}
+    </section>` : ''}
+
+    ${(validCerts.length > 0 || validOrgs.length > 0 || validLangs.length > 0) ? `
+    <section>
+      <div class="sec-title">Sertifikasi & Pelatihan</div>
+      ${validCerts.map((c) => `
+        <div class="item-head" style="margin-bottom:3px;">
+          <span style="font-size:9.4pt;font-weight:600;">• ${escapeHtml(c.title)} (${escapeHtml(c.issuer)})</span>
+          <span class="item-period">${escapeHtml(c.year)}</span>
+        </div>
+      `).join('')}
+      ${validOrgs.length > 0 ? `<div style="font-size:9pt;color:#334155;margin-top:4px;"><strong>Organisasi:</strong> ${validOrgs.map(escapeHtml).join(', ')}</div>` : ''}
+      ${validLangs.length > 0 ? `<div style="font-size:9pt;color:#334155;margin-top:2px;"><strong>Bahasa:</strong> ${validLangs.map(escapeHtml).join(', ')}</div>` : ''}
+    </section>` : ''}
+
+    ${verificationHtml}
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Direct client-side PDF download via html2pdf.js (offscreen isolated light container)
+ */
+export async function downloadCvPdfDirect(cv: CvProfileData, user: RegisteredUser | null): Promise<void> {
+  const html = buildCvDocumentHtml(cv, user, { watermark: false });
+  const parser = new DOMParser();
+  const parsedDoc = parser.parseFromString(html, 'text/html');
+
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'fixed';
+  wrapper.style.left = '-9999px';
+  wrapper.style.top = '0';
+  wrapper.style.width = '794px';
+  wrapper.style.background = '#ffffff';
+  wrapper.style.color = '#0f172a';
+  wrapper.style.zIndex = '-1';
+
+  const rootBody = document.createElement('div');
+  rootBody.className = 'cv-pdf-root';
+  rootBody.innerHTML = parsedDoc.body.innerHTML;
+
+  const styleTags = parsedDoc.head.querySelectorAll('style');
+  styleTags.forEach((st) => {
+    const clone = document.createElement('style');
+    clone.textContent = (st.textContent || '').replace(/\bbody\b/g, '.cv-pdf-root');
+    rootBody.prepend(clone);
+  });
+
+  wrapper.appendChild(rootBody);
+  document.body.appendChild(wrapper);
+
+  const safeName = (cv.fullName || 'Kandidat').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const filename = `CV_${safeName}_${cv.templateId}.pdf`;
+
+  try {
+    await (html2pdf as any)()
+      .set({
+        margin: [0, 0, 0, 0],
+        filename,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      })
+      .from(rootBody)
+      .save();
+  } finally {
+    if (document.body.contains(wrapper)) {
+      document.body.removeChild(wrapper);
+    }
+  }
+}
+
+/**
+ * Native browser vector print / Save as PDF (100% ATS selectable text)
+ */
+export function printCvVectorPdf(cv: CvProfileData, user: RegisteredUser | null): void {
+  const html = buildCvDocumentHtml(cv, user, { watermark: false });
+  const title = `CV_${(cv.fullName || 'Kandidat').replace(/\s+/g, '_')}`;
+
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    const win = window.open('', '_blank');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.document.title = title;
+      win.focus();
+      setTimeout(() => win.print(), 500);
+    }
+    return;
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+  doc.title = title;
+  iframe.contentWindow?.focus();
+
+  setTimeout(() => {
+    try {
+      iframe.contentWindow?.print();
+    } catch (_) {
+      const win = window.open('', '_blank');
+      if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+        win.document.title = title;
+        win.focus();
+        setTimeout(() => win.print(), 500);
+      }
+    } finally {
+      setTimeout(() => {
+        if (document.body.contains(iframe)) document.body.removeChild(iframe);
+      }, 3000);
+    }
+  }, 450);
+}

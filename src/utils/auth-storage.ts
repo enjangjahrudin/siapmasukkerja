@@ -40,6 +40,7 @@ export interface RegisteredUser {
   interviewScore?: number;
   interviewRubric?: { starScore?: number; vocalScore?: number; ethicsScore?: number; jobFitScore?: number; [key: string]: any };
   interviewTokens?: number; // Saldo Kredit / Token Simulasi AI Interview
+  cvProUnlocked?: boolean; // Status akses permanen CV Builder Pro HRD-Ready
   averageAccuracy?: number;
   passingPrediction?: number;
   overallStatus: 'Lolos Unggul' | 'Lolos Standar' | 'Perlu Latihan';
@@ -1095,7 +1096,13 @@ export const createSyPayTopUpInvoice = async (params: {
   userId: string;
   packageId: string;
   paymentMethod: string;
-}): Promise<{ success: boolean; transaction?: SyPayTransaction; message?: string }> => {
+}): Promise<{
+  success: boolean;
+  alreadyUnlocked?: boolean;
+  cvProUnlocked?: boolean;
+  transaction?: SyPayTransaction;
+  message?: string;
+}> => {
   try {
     const res = await universalFetch(`${API_BASE_URL}/payment/topup/create`, {
       method: 'POST',
@@ -1103,8 +1110,19 @@ export const createSyPayTopUpInvoice = async (params: {
       body: JSON.stringify(params)
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success && data.transaction) {
-      return { success: true, transaction: data.transaction as SyPayTransaction };
+    if (res.ok && data.success) {
+      if (data.cvProUnlocked === true) {
+        applySyncedCvProStatus(true, params.userId);
+      }
+      if (data.transaction || data.alreadyUnlocked) {
+        return {
+          success: true,
+          alreadyUnlocked: Boolean(data.alreadyUnlocked),
+          cvProUnlocked: Boolean(data.cvProUnlocked),
+          transaction: data.transaction as SyPayTransaction | undefined,
+          message: data.message
+        };
+      }
     }
     return {
       success: false,
@@ -1119,7 +1137,27 @@ export const createSyPayTopUpInvoice = async (params: {
 };
 
 /**
- * Check Syahaja Pay transaction status & sync credited token balance
+ * Sync & broadcast CV Builder Pro unlock state in local session
+ */
+export const applySyncedCvProStatus = (unlocked: boolean, userId?: string): boolean => {
+  const user = getActiveSession();
+  if (user && (!userId || user.id === userId)) {
+    user.cvProUnlocked = unlocked;
+    saveUser(user);
+    setActiveSession(user);
+  }
+  const uid = userId || user?.id || 'guest';
+  try {
+    localStorage.setItem('siapkerja_cv_pro_' + uid, unlocked ? '1' : '0');
+  } catch (_) {}
+  if (typeof window !== 'undefined' && user) {
+    window.dispatchEvent(new CustomEvent('siapkerja_user_updated', { detail: { ...user, cvProUnlocked: unlocked } }));
+  }
+  return unlocked;
+};
+
+/**
+ * Check Syahaja Pay transaction status & sync credited token balance / CV Pro unlock
  */
 export const checkSyPayTopUpStatus = async (
   externalRef: string,
@@ -1129,6 +1167,7 @@ export const checkSyPayTopUpStatus = async (
   status?: string;
   tokensCredited?: boolean;
   interviewTokens?: number;
+  cvProUnlocked?: boolean;
   transaction?: SyPayTransaction;
   message?: string;
 }> => {
@@ -1140,11 +1179,15 @@ export const checkSyPayTopUpStatus = async (
       if (typeof data.interviewTokens === 'number') {
         applySyncedTokenBalance(data.interviewTokens, userId);
       }
+      if (typeof data.cvProUnlocked === 'boolean') {
+        applySyncedCvProStatus(data.cvProUnlocked, userId);
+      }
       return {
         success: true,
         status: data.status,
         tokensCredited: Boolean(data.tokensCredited),
         interviewTokens: data.interviewTokens,
+        cvProUnlocked: typeof data.cvProUnlocked === 'boolean' ? data.cvProUnlocked : undefined,
         transaction: data.transaction as SyPayTransaction | undefined
       };
     }
@@ -1173,6 +1216,129 @@ export const fetchSyPayTopUpHistory = async (userId: string): Promise<SyPayTrans
     }
   } catch (_) {}
   return [];
+};
+
+/**
+ * Fetch CV Builder draft & Pro unlock status from MySQL
+ */
+export const fetchUserCvProfile = async (
+  userId: string
+): Promise<{ success: boolean; cvProUnlocked: boolean; cvData: any | null }> => {
+  const cachedUnlocked = (() => {
+    const u = getActiveSession();
+    if (u?.isAdmin || u?.cvProUnlocked) return true;
+    try {
+      return localStorage.getItem('siapkerja_cv_pro_' + userId) === '1';
+    } catch (_) {
+      return false;
+    }
+  })();
+
+  let localDraft: any = null;
+  try {
+    const raw = localStorage.getItem('siapkerja_cv_draft_' + userId);
+    if (raw) localDraft = JSON.parse(raw);
+  } catch (_) {}
+
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/cv/${encodeURIComponent(userId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      const unlocked = Boolean(data.cvProUnlocked);
+      applySyncedCvProStatus(unlocked, userId);
+      if (data.cvData) {
+        try {
+          localStorage.setItem('siapkerja_cv_draft_' + userId, JSON.stringify(data.cvData));
+        } catch (_) {}
+      }
+      return {
+        success: true,
+        cvProUnlocked: unlocked,
+        cvData: data.cvData || localDraft
+      };
+    }
+  } catch (_) {}
+
+  return {
+    success: false,
+    cvProUnlocked: cachedUnlocked,
+    cvData: localDraft
+  };
+};
+
+/**
+ * Save CV draft to localStorage & MySQL backend
+ */
+export const saveUserCvProfile = async (
+  userId: string,
+  cvData: unknown
+): Promise<{ success: boolean; message?: string }> => {
+  try {
+    localStorage.setItem('siapkerja_cv_draft_' + userId, JSON.stringify(cvData));
+  } catch (_) {}
+
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/cv/${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cvData })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      return { success: true, message: data.message };
+    }
+    return { success: false, message: data.message || 'Gagal menyimpan draft CV ke server.' };
+  } catch (_) {
+    return { success: false, message: 'Draft tersimpan lokal (offline).' };
+  }
+};
+
+/**
+ * Call AI CV Writer HRD endpoint (Pro feature)
+ */
+export const enhanceCvWithAi = async (params: {
+  userId: string;
+  mode: 'summary' | 'experience' | 'skills' | 'full_audit';
+  cvData: unknown;
+  targetExperienceIndex?: number;
+}): Promise<{
+  success: boolean;
+  requiresCvPro?: boolean;
+  result?: any;
+  provider?: string;
+  message?: string;
+}> => {
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/cv/ai-enhance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 402 || data.requiresCvPro) {
+      return {
+        success: false,
+        requiresCvPro: true,
+        message: data.message || 'Aktifkan CV Builder Pro untuk menggunakan AI Writer HRD.'
+      };
+    }
+    if (res.ok && data.success && data.result) {
+      return {
+        success: true,
+        result: data.result,
+        provider: data.provider
+      };
+    }
+    return {
+      success: false,
+      message: data.message || 'Gagal memproses AI CV Writer.'
+    };
+  } catch (_) {
+    return {
+      success: false,
+      message: 'Koneksi ke server AI terganggu. Silakan coba lagi.'
+    };
+  }
 };
 
 /**

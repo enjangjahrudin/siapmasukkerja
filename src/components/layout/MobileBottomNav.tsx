@@ -58,7 +58,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                     ? 'bg-gradient-to-r from-purple-500 to-indigo-500 text-white' 
                     : 'bg-gradient-to-r from-amber-400 to-rose-500 text-slate-950 font-black'
                 }`}>
-                  {isAdmin ? 'ADMIN' : 'SOON'}
+                  {isAdmin ? 'ADMIN' : 'AI'}
                 </span>
               )}
               

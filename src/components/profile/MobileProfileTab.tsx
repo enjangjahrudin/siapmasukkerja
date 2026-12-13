@@ -56,6 +56,7 @@ interface MobileProfileTabProps {
   onLogout: () => void;
   onUpdateUser?: (user: RegisteredUser) => void;
   onOpenRapor?: () => void;
+  onOpenCvBuilder?: () => void;
   onOpenInstallPwa?: () => void;
 }
 
@@ -66,6 +67,7 @@ export const MobileProfileTab: React.FC<MobileProfileTabProps> = ({
   onLogout,
   onUpdateUser,
   onOpenRapor,
+  onOpenCvBuilder,
   onOpenInstallPwa
 }) => {
   const { theme, toggleTheme, isDark } = useTheme();
@@ -889,6 +891,46 @@ export const MobileProfileTab: React.FC<MobileProfileTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* CV Builder Pro Shortcut Card */}
+      {onOpenCvBuilder && (
+        <button
+          type="button"
+          onClick={() => {
+            sounds.playClick();
+            onOpenCvBuilder();
+          }}
+          className={`w-full border rounded-2xl p-4 flex items-center justify-between gap-3 text-left transition-all cursor-pointer ${
+            isDark
+              ? 'bg-slate-900 border-slate-800 hover:border-brand-500/40'
+              : 'bg-white border-slate-200 hover:border-brand-300 shadow-xs'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-brand-500/15 text-brand-500 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <strong className={`text-xs sm:text-sm font-extrabold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                  Buat CV Profesional HRD-Ready
+                </strong>
+                <span className={`text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                  activeUser?.isAdmin || activeUser?.cvProUnlocked
+                    ? 'bg-emerald-500/15 text-emerald-500'
+                    : 'bg-brand-500/15 text-brand-500'
+                }`}>
+                  {activeUser?.isAdmin || activeUser?.cvProUnlocked ? 'CV Pro Aktif' : 'Pro Rp 15rb'}
+                </span>
+              </div>
+              <p className={`text-[11px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                3 Template ATS/Modern/BUMN, AI Writer HRD & PDF HD
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+        </button>
+      )}
 
       {/* Realtime Stats Grid */}
       {(() => {

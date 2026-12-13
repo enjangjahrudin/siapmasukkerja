@@ -20,7 +20,8 @@ export type TestCategory =
   | 'spatial' 
   | 'wartegg' 
   | 'interview' 
-  | 'tryout-full';
+  | 'tryout-full'
+  | 'cv-builder';
 
 export interface BaseQuestion {
   id: string;

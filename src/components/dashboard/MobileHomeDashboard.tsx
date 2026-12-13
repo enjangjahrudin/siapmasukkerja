@@ -163,6 +163,51 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
         </button>
       </div>
 
+      {/* Quick Action 1B: CV Builder Pro (HRD-Ready) */}
+      {(() => {
+        const activeUser = getActiveSession();
+        const isCvPro = Boolean(activeUser?.isAdmin || activeUser?.cvProUnlocked);
+        return (
+          <div
+            onClick={() => onSelectTest('cv-builder')}
+            className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-xs flex items-center justify-between gap-3 active:bg-slate-50 transition-all cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 shadow-xs">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                  <span className={`text-[9px] font-black uppercase px-2 py-0.2 rounded-md ${
+                    isCvPro ? 'bg-emerald-100 text-emerald-700' : 'bg-brand-100 text-brand-700'
+                  }`}>
+                    {isCvPro ? 'CV Pro Aktif' : 'Preview Gratis · Pro Rp 15rb'}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-semibold">ATS & HRD</span>
+                </div>
+                <strong className="text-xs font-extrabold text-slate-900 block leading-tight">
+                  Buat CV Profesional (HRD-Ready)
+                </strong>
+                <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
+                  3 Template industri, AI Writer HRD & lencana skor tes SiapKerja
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectTest('cv-builder');
+              }}
+              className="px-3 py-2 bg-brand-600 hover:bg-brand-700 text-white font-black text-[11px] rounded-xl shadow-xs flex items-center gap-1.5 shrink-0 transition-all transform active:scale-95 cursor-pointer"
+            >
+              <span>Buat CV</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Quick Action 2: Install Aplikasi PWA (Standalone App) */}
       {!isStandalone && (
         <div 

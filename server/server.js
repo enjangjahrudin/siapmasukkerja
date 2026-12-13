@@ -395,6 +395,14 @@ const interviewTtsLimiter = rateLimit({
   legacyHeaders: false,
   validate: { xForwardedForHeader: false }
 });
+const cvAiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: { success: false, message: 'Terlalu banyak permintaan AI CV Writer. Tunggu beberapa menit sebelum mencoba lagi.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { xForwardedForHeader: false }
+});
 
 // ─── SECURITY: requireAdmin Middleware ───
 // Admin routes are protected by X-Admin-Key header matching ADMIN_SECRET_KEY in .env
@@ -780,6 +788,25 @@ try {
           console.log("[MySQL Schema] Successfully added column interview_tokens to users table");
         }
       } catch (e) {}
+
+      // Migration for CV Builder Pro access & profile drafts
+      try {
+        const [colCvPro] = await pool.query("SHOW COLUMNS FROM users LIKE 'cv_pro_unlocked'");
+        if (colCvPro.length === 0) {
+          await pool.query("ALTER TABLE users ADD COLUMN cv_pro_unlocked BOOLEAN NOT NULL DEFAULT FALSE");
+          await pool.query("UPDATE users SET cv_pro_unlocked = TRUE WHERE is_admin = TRUE");
+          console.log("[MySQL Schema] Successfully added column cv_pro_unlocked to users table");
+        }
+      } catch (e) {}
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS user_cv_profiles (
+          user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+          cv_data LONGTEXT NOT NULL,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
 
       // Migrations for education_videos (upload & orientation support)
       try {
@@ -1507,6 +1534,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
         interviewScore: scores.interviewScore,
         interviewRubric: scores.interviewRubric,
         interviewTokens: user.interview_tokens !== undefined && user.interview_tokens !== null ? user.interview_tokens : (user.is_admin ? 99 : 1),
+        cvProUnlocked: Boolean(user.cv_pro_unlocked || user.is_admin),
         createdAt: user.created_at,
         isAdmin: Boolean(user.is_admin),
         streakDays: user.streak_days !== undefined && user.streak_days !== null ? user.streak_days : 3,
@@ -1530,7 +1558,7 @@ const handleGetCandidates = async (req, res) => {
     const [users] = await pool.query(`
       SELECT 
         u.id, u.name, u.phone, u.email, u.school, u.npsn, u.major, u.gender, u.height, u.weight, u.avatar_url, u.address,
-        u.target_role, u.target_company, u.overall_status, u.is_admin, u.interview_tokens, u.created_at, u.last_active,
+        u.target_role, u.target_company, u.overall_status, u.is_admin, u.interview_tokens, u.cv_pro_unlocked, u.created_at, u.last_active,
         COUNT(ts.id) as completed_tests_count
       FROM users u
       LEFT JOIN test_scores ts ON u.id = ts.user_id
@@ -1575,6 +1603,7 @@ const handleGetCandidates = async (req, res) => {
         interviewScore: scores.interviewScore,
         interviewRubric: scores.interviewRubric,
         interviewTokens: u.interview_tokens !== undefined && u.interview_tokens !== null ? u.interview_tokens : (u.is_admin ? 99 : 1),
+        cvProUnlocked: Boolean(u.cv_pro_unlocked || u.is_admin),
         createdAt: u.created_at,
         lastActive: u.last_active ? new Date(u.last_active).toLocaleString('id-ID') : 'Baru saja',
         isAdmin: Boolean(u.is_admin)
@@ -1691,6 +1720,7 @@ const handleCandidateReport = async (req, res) => {
       interviewScore: scores.interviewScore,
       interviewRubric: scores.interviewRubric,
       interviewTokens: u.interview_tokens !== undefined && u.interview_tokens !== null ? u.interview_tokens : (u.is_admin ? 99 : 1),
+      cvProUnlocked: Boolean(u.cv_pro_unlocked || u.is_admin),
       createdAt: u.created_at,
       lastActive: u.last_active ? new Date(u.last_active).toLocaleString('id-ID') : 'Baru saja',
       isAdmin: Boolean(u.is_admin),
@@ -2268,6 +2298,7 @@ app.post('/api/admin/interview-tokens/topup', requireAdmin, async (req, res) => 
 const INTERVIEW_TOPUP_PACKAGES = [
   {
     id: 'pkg_basic',
+    productType: 'interview_credits',
     tokens: 3,
     amount: 15000,
     badge: 'Paket Basic',
@@ -2277,6 +2308,7 @@ const INTERVIEW_TOPUP_PACKAGES = [
   },
   {
     id: 'pkg_popular',
+    productType: 'interview_credits',
     tokens: 10,
     amount: 35000,
     badge: 'Paling Populer',
@@ -2286,6 +2318,7 @@ const INTERVIEW_TOPUP_PACKAGES = [
   },
   {
     id: 'pkg_intensive',
+    productType: 'interview_credits',
     tokens: 30,
     amount: 75000,
     badge: 'Paket Intensif Lolos',
@@ -2294,6 +2327,19 @@ const INTERVIEW_TOPUP_PACKAGES = [
     isPopular: false
   }
 ];
+
+const CV_PRO_PACKAGE = {
+  id: 'pkg_cv_pro',
+  productType: 'cv_pro',
+  tokens: 0,
+  amount: 15000,
+  badge: 'Akses Permanen',
+  title: 'CV Builder Pro HRD-Ready',
+  desc: '3 Template ATS/Modern/BUMN, AI Writer HRD & Unduh PDF HD tanpa batas',
+  isPopular: true
+};
+
+const ALL_PAYMENT_PACKAGES = [...INTERVIEW_TOPUP_PACKAGES, CV_PRO_PACKAGE];
 
 const SYAHAJA_ALLOWED_METHODS = ['QRIS', 'VA_BCA', 'VA_BRI', 'VA_MANDIRI', 'VA_BNI', 'VA_PERMATA'];
 
@@ -2394,14 +2440,15 @@ async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = nul
 
     const tx = rows[0];
     if (tx.tokens_credited) {
-      const [uRows] = await conn.query('SELECT interview_tokens FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+      const [uRows] = await conn.query('SELECT interview_tokens, cv_pro_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
       await conn.commit();
       return {
         found: true,
         alreadyCredited: true,
         creditedNow: false,
         transaction: tx,
-        interviewTokens: uRows[0]?.interview_tokens ?? 0
+        interviewTokens: uRows[0]?.interview_tokens ?? 0,
+        cvProUnlocked: Boolean(uRows[0]?.cv_pro_unlocked || uRows[0]?.is_admin)
       };
     }
 
@@ -2414,14 +2461,21 @@ async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = nul
     );
 
     if (txUpdate.affectedRows === 1) {
-      await conn.query(
-        'UPDATE users SET interview_tokens = COALESCE(interview_tokens, 0) + ?, last_active = NOW() WHERE id = ?',
-        [Number(tx.tokens_amount || 0), tx.user_id]
-      );
+      if (tx.package_id === 'pkg_cv_pro') {
+        await conn.query(
+          'UPDATE users SET cv_pro_unlocked = TRUE, last_active = NOW() WHERE id = ?',
+          [tx.user_id]
+        );
+      } else {
+        await conn.query(
+          'UPDATE users SET interview_tokens = COALESCE(interview_tokens, 0) + ?, last_active = NOW() WHERE id = ?',
+          [Number(tx.tokens_amount || 0), tx.user_id]
+        );
+      }
     }
 
     const [updatedTxRows] = await conn.query('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1', [tx.id]);
-    const [userRows] = await conn.query('SELECT interview_tokens FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+    const [userRows] = await conn.query('SELECT interview_tokens, cv_pro_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
 
     await conn.commit();
     return {
@@ -2429,7 +2483,8 @@ async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = nul
       alreadyCredited: false,
       creditedNow: txUpdate.affectedRows === 1,
       transaction: updatedTxRows[0] || tx,
-      interviewTokens: userRows[0]?.interview_tokens ?? 0
+      interviewTokens: userRows[0]?.interview_tokens ?? 0,
+      cvProUnlocked: Boolean(userRows[0]?.cv_pro_unlocked || userRows[0]?.is_admin)
     };
   } catch (err) {
     try { await conn.rollback(); } catch (_) {}
@@ -2465,11 +2520,12 @@ app.get('/api/payment/packages', (req, res) => {
     success: true,
     gatewayConfigured: syConfig.isConfigured,
     allowedMethods: SYAHAJA_ALLOWED_METHODS,
-    packages: INTERVIEW_TOPUP_PACKAGES
+    packages: INTERVIEW_TOPUP_PACKAGES,
+    cvProPackage: CV_PRO_PACKAGE
   });
 });
 
-// Buat invoice top-up via Syahaja Pay (SyPay)
+// Buat invoice top-up / aktivasi CV Pro via Syahaja Pay (SyPay)
 app.post('/api/payment/topup/create', paymentCreateLimiter, async (req, res) => {
   try {
     const { userId, packageId, paymentMethod = 'QRIS' } = req.body || {};
@@ -2477,9 +2533,9 @@ app.post('/api/payment/topup/create', paymentCreateLimiter, async (req, res) => 
       return res.status(400).json({ success: false, message: 'userId dan packageId wajib diisi.' });
     }
 
-    const pkg = INTERVIEW_TOPUP_PACKAGES.find(p => p.id === packageId);
+    const pkg = ALL_PAYMENT_PACKAGES.find(p => p.id === packageId);
     if (!pkg) {
-      return res.status(400).json({ success: false, message: 'Paket top-up tidak valid.' });
+      return res.status(400).json({ success: false, message: 'Paket pembayaran tidak valid.' });
     }
 
     const methodUpper = String(paymentMethod || 'QRIS').toUpperCase();
@@ -2496,7 +2552,7 @@ app.post('/api/payment/topup/create', paymentCreateLimiter, async (req, res) => 
     }
 
     const [userRows] = await pool.query(
-      'SELECT id, name, email, phone FROM users WHERE id = ? LIMIT 1',
+      'SELECT id, name, email, phone, is_admin, cv_pro_unlocked FROM users WHERE id = ? LIMIT 1',
       [userId]
     );
     if (userRows.length === 0) {
@@ -2504,17 +2560,31 @@ app.post('/api/payment/topup/create', paymentCreateLimiter, async (req, res) => 
     }
     const user = userRows[0];
 
-    const externalRef = `SIAPKERJA-TOPUP-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    if (pkg.id === 'pkg_cv_pro' && (user.cv_pro_unlocked || user.is_admin)) {
+      return res.json({
+        success: true,
+        alreadyUnlocked: true,
+        cvProUnlocked: true,
+        message: 'CV Builder Pro sudah aktif permanen di akun Anda.'
+      });
+    }
+
+    const isCvPro = pkg.id === 'pkg_cv_pro';
+    const externalRef = `${isCvPro ? 'SIAPKERJA-CVPRO' : 'SIAPKERJA-TOPUP'}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const invoicePayload = {
       external_ref: externalRef,
-      title: `Top Up ${pkg.tokens} Kredit AI Interview (${pkg.badge})`,
+      title: isCvPro
+        ? 'Aktivasi CV Builder Pro HRD-Ready (Akses Permanen)'
+        : `Top Up ${pkg.tokens} Kredit AI Interview (${pkg.badge})`,
       amount: pkg.amount,
       payment_method: methodUpper,
       payer_name: user.name || 'Peserta SiapKerja',
       payer_email: user.email || undefined,
       payer_phone: user.phone || undefined,
       callback_url: `${syConfig.appPublicUrl}/api/payment/syahaja-webhook`,
-      redirect_url: `${syConfig.appPublicUrl}/?tab=interview&topup_ref=${externalRef}`
+      redirect_url: isCvPro
+        ? `${syConfig.appPublicUrl}/?tab=cv-builder&cv_pay_ref=${externalRef}`
+        : `${syConfig.appPublicUrl}/?tab=interview&topup_ref=${externalRef}`
     };
 
     // Hapus key undefined agar payload & signature identik dengan body JSON yang dikirim
@@ -2627,6 +2697,7 @@ app.get('/api/payment/status/:externalRef', async (req, res) => {
               status: tx.status,
               tokensCredited: Boolean(tx.tokens_credited),
               interviewTokens: fulfilled.interviewTokens,
+              cvProUnlocked: fulfilled.cvProUnlocked,
               transaction: serializePaymentTransaction(tx)
             });
           }
@@ -2649,12 +2720,13 @@ app.get('/api/payment/status/:externalRef', async (req, res) => {
       if (fulfilled.found) tx = fulfilled.transaction;
     }
 
-    const [uRows] = await pool.query('SELECT interview_tokens FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+    const [uRows] = await pool.query('SELECT interview_tokens, cv_pro_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
     res.json({
       success: true,
       status: tx.status,
       tokensCredited: Boolean(tx.tokens_credited),
       interviewTokens: uRows[0]?.interview_tokens ?? undefined,
+      cvProUnlocked: Boolean(uRows[0]?.cv_pro_unlocked || uRows[0]?.is_admin),
       transaction: serializePaymentTransaction(tx)
     });
   } catch (err) {
@@ -2731,10 +2803,17 @@ app.post('/api/payment/syahaja-webhook', async (req, res) => {
               [tx.id]
             );
             if (isFullRefund && tx.tokens_credited) {
-              await conn.query(
-                'UPDATE users SET interview_tokens = GREATEST(0, COALESCE(interview_tokens, 0) - ?), last_active = NOW() WHERE id = ?',
-                [Number(tx.tokens_amount || 0), tx.user_id]
-              );
+              if (tx.package_id === 'pkg_cv_pro') {
+                await conn.query(
+                  'UPDATE users SET cv_pro_unlocked = CASE WHEN is_admin = TRUE THEN TRUE ELSE FALSE END, last_active = NOW() WHERE id = ?',
+                  [tx.user_id]
+                );
+              } else {
+                await conn.query(
+                  'UPDATE users SET interview_tokens = GREATEST(0, COALESCE(interview_tokens, 0) - ?), last_active = NOW() WHERE id = ?',
+                  [Number(tx.tokens_amount || 0), tx.user_id]
+                );
+              }
             }
           }
         }
@@ -2872,6 +2951,7 @@ app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res)
     const syConfig = getSyahajaConfig();
     let creditedNow = false;
     let interviewTokens;
+    let cvProUnlocked;
 
     if (tx.status === 'PENDING' && tx.invoice_id && syConfig.gatewayUrl) {
       const statusRes = await fetch(`${syConfig.gatewayUrl}/api/v1/invoices/${encodeURIComponent(tx.invoice_id)}/status`);
@@ -2888,6 +2968,7 @@ app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res)
           tx = fulfilled.transaction;
           creditedNow = Boolean(fulfilled.creditedNow);
           interviewTokens = fulfilled.interviewTokens;
+          cvProUnlocked = fulfilled.cvProUnlocked;
         }
       } else if (upstreamStatus === 'EXPIRED' || upstreamStatus === 'REFUNDED') {
         await pool.query(
@@ -2903,6 +2984,7 @@ app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res)
         tx = fulfilled.transaction;
         creditedNow = Boolean(fulfilled.creditedNow);
         interviewTokens = fulfilled.interviewTokens;
+        cvProUnlocked = fulfilled.cvProUnlocked;
       }
     }
 
@@ -2911,11 +2993,224 @@ app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res)
       status: tx.status,
       creditedNow,
       interviewTokens,
+      cvProUnlocked,
       transaction: serializePaymentTransaction(tx)
     });
   } catch (err) {
     console.error('[Admin Payment Sync Error]', err);
     res.status(500).json({ success: false, message: 'Gagal menyinkronkan status tagihan dengan Syahaja Pay.' });
+  }
+});
+
+// ============================================================================
+// 8D. CV BUILDER PRO (DRAFT PROFIL CV & AI CV WRITER HRD-READY)
+// ============================================================================
+app.get('/api/cv/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const [uRows] = await pool.query(
+      'SELECT id, is_admin, cv_pro_unlocked FROM users WHERE id = ? LIMIT 1',
+      [userId]
+    );
+    if (uRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+    const u = uRows[0];
+    const [cvRows] = await pool.query(
+      'SELECT cv_data, updated_at FROM user_cv_profiles WHERE user_id = ? LIMIT 1',
+      [userId]
+    );
+
+    let cvData = null;
+    if (cvRows.length > 0 && cvRows[0].cv_data) {
+      try {
+        cvData = typeof cvRows[0].cv_data === 'string' ? JSON.parse(cvRows[0].cv_data) : cvRows[0].cv_data;
+      } catch (_) {}
+    }
+
+    res.json({
+      success: true,
+      cvProUnlocked: Boolean(u.cv_pro_unlocked || u.is_admin),
+      cvData,
+      updatedAt: cvRows[0]?.updated_at || null
+    });
+  } catch (err) {
+    console.error('[Get CV Profile Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memuat data CV peserta.' });
+  }
+});
+
+app.put('/api/cv/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { cvData } = req.body || {};
+    if (!cvData || typeof cvData !== 'object') {
+      return res.status(400).json({ success: false, message: 'Data CV tidak valid.' });
+    }
+
+    const [uRows] = await pool.query('SELECT id FROM users WHERE id = ? LIMIT 1', [userId]);
+    if (uRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+
+    const serialized = JSON.stringify(cvData);
+    await pool.query(
+      `INSERT INTO user_cv_profiles (user_id, cv_data)
+       VALUES (?, ?)
+       ON DUPLICATE KEY UPDATE cv_data = VALUES(cv_data), updated_at = NOW()`,
+      [userId, serialized]
+    );
+
+    res.json({ success: true, message: 'Draft CV berhasil disimpan.' });
+  } catch (err) {
+    console.error('[Save CV Profile Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal menyimpan draft CV.' });
+  }
+});
+
+app.post('/api/cv/ai-enhance', cvAiLimiter, async (req, res) => {
+  try {
+    const { userId, mode = 'summary', cvData = {}, targetExperienceIndex = 0 } = req.body || {};
+    if (!userId) {
+      return res.status(400).json({ success: false, message: 'userId wajib diisi.' });
+    }
+
+    const [uRows] = await pool.query(
+      'SELECT id, name, school, major, target_role, is_admin, cv_pro_unlocked FROM users WHERE id = ? LIMIT 1',
+      [userId]
+    );
+    if (uRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+
+    const user = uRows[0];
+    if (!user.cv_pro_unlocked && !user.is_admin) {
+      return res.status(402).json({
+        success: false,
+        requiresCvPro: true,
+        message: 'Fitur AI CV Writer HRD hanya tersedia untuk akun CV Builder Pro.'
+      });
+    }
+
+    const targetPos = cvData.targetPosition || user.target_role || 'Operator Produksi / Staf Industri';
+    const major = cvData.educations?.[0]?.major || user.major || 'Teknik';
+    const school = cvData.educations?.[0]?.schoolName || user.school || 'SMK';
+    const expList = Array.isArray(cvData.experiences) ? cvData.experiences : [];
+    const targetExp = expList[targetExperienceIndex] || expList[0] || {};
+    const hardSkillsText = Array.isArray(cvData.hardSkills) ? cvData.hardSkills.join(', ') : '';
+
+    let systemPrompt = 'Anda adalah Senior HRD Recruiter & Career Coach untuk lulusan SMK/SMA yang melamar ke perusahaan manufaktur besar (Astra, Toyota, Honda, Epson, Denso, Mayora) dan BUMN. Gunakan Bahasa Indonesia yang formal, lugas, jujur, persuasif, dan bebas kata klise kosong. Balas HANYA dengan JSON valid tanpa markdown.';
+    let userPrompt = '';
+
+    if (mode === 'summary') {
+      userPrompt = `Buatkan ringkasan profil CV (Tentang Saya) sebanyak 3-4 kalimat yang kuat dan disukai HRD untuk kandidat berikut:
+- Nama: ${cvData.fullName || user.name}
+- Posisi Dilamar: ${targetPos}
+- Pendidikan: ${school} Jurusan ${major}
+- Pengalaman/PKL: ${expList.map(e => `${e.role || ''} di ${e.company || ''}`).filter(Boolean).join('; ') || 'Lulusan baru siap dilatih dengan kedisiplinan tinggi'}
+- Keahlian: ${hardSkillsText || major}
+Fokus pada kesiapan kerja shift/SOP/K3/5R, ketelitian, dan nilai tambah lulusan SMK.
+Format JSON: { "summary": "..." }`;
+    } else if (mode === 'experience') {
+      const existingBullets = Array.isArray(targetExp.bullets) ? targetExp.bullets.join('; ') : '';
+      userPrompt = `Ubah catatan pengalaman PKL/kerja berikut menjadi 3-4 poin pencapaian/tanggung jawab CV profesional berbahasa Indonesia dengan kata kerja aktif (Mengoperasikan, Memeriksa, Memelihara, Menerapkan SOP/5R/K3, Mendukung target):
+- Peran/Posisi: ${targetExp.role || 'Peserta PKL / Operator'}
+- Perusahaan/Bengkel: ${targetExp.company || 'Industri / Mitra PKL'}
+- Catatan awal kandidat: ${existingBullets || 'Membantu proses kerja harian, pengecekan barang, dan menjaga kebersihan area kerja'}
+- Posisi dilamar: ${targetPos}
+Format JSON: { "bullets": ["poin 1", "poin 2", "poin 3"] }`;
+    } else if (mode === 'skills') {
+      userPrompt = `Rekomendasikan skill paling dicari sistem ATS & HRD pabrik/industri Indonesia untuk posisi "${targetPos}" dengan latar jurusan "${major}":
+Berikan 6 hardSkills teknis/operasional yang relevan & realistis untuk lulusan SMK dan 5 softSkills kerja industri (seperti 5R/5S, K3, kerja tim shift, ketelitian).
+Format JSON: { "hardSkills": ["..."], "softSkills": ["..."] }`;
+    } else {
+      userPrompt = `Lakukan audit cepat seperti HRD Recruiter terhadap draft CV berikut:
+- Posisi Target: ${targetPos}
+- Summary: ${cvData.summary || '(kosong)'}
+- Pengalaman: ${JSON.stringify(expList)}
+- Pendidikan: ${JSON.stringify(cvData.educations || [])}
+- Hard Skills: ${hardSkillsText}
+- Sertifikat: ${JSON.stringify(cvData.certifications || [])}
+Berikan kesan pertama HRD yang jujur (2 kalimat), 2-3 kekuatan utama, dan 3 saran perbaikan paling konkret agar lebih mudah lolos screening HRD.
+Format JSON: { "hrImpression": "...", "strengths": ["..."], "improvements": ["..."] }`;
+    }
+
+    const aiConfig = getAiConfig();
+    let parsedResult = null;
+
+    if (aiConfig.provider !== 'none' && aiConfig.apiKey) {
+      try {
+        const aiRes = await fetch(`${aiConfig.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${aiConfig.apiKey}`
+          },
+          body: JSON.stringify({
+            model: aiConfig.model,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ],
+            temperature: 0.65,
+            max_tokens: 480
+          }),
+          signal: AbortSignal.timeout(15000)
+        });
+        if (aiRes.ok) {
+          const aiJson = await aiRes.json();
+          const rawContent = aiJson?.choices?.[0]?.message?.content || '';
+          parsedResult = safeParseAiJson(rawContent);
+        }
+      } catch (aiErr) {
+        console.warn('[CV AI Enhance Upstream Warning]', aiErr.message);
+      }
+    }
+
+    // Rule-based fallback jika AI API gagal/offline
+    if (!parsedResult) {
+      if (mode === 'summary') {
+        parsedResult = {
+          summary: `Lulusan ${school} jurusan ${major} yang disiplin, cekatan, dan terbiasa bekerja sesuai standar operasional (SOP), prinsip 5R, serta keselamatan kerja (K3). Memiliki dasar teknis yang kuat dan pengalaman praktik lapangan yang siap mendukung target produksi sebagai ${targetPos}. Siap bekerja dalam sistem shift, teliti terhadap mutu, dan cepat beradaptasi dengan ritme kerja industri.`
+        };
+      } else if (mode === 'experience') {
+        parsedResult = {
+          bullets: [
+            `Menerapkan standar keselamatan kerja (K3) dan budaya 5R di area ${targetExp.company || 'kerja'} selama masa penugasan.`,
+            `Mendukung kelancaran operasional harian sebagai ${targetExp.role || 'peserta PKL'} dengan menjaga ketepatan waktu dan kualitas hasil kerja.`,
+            'Melakukan pemeriksaan rutin kondisi peralatan kerja serta melaporkan kendala teknis kepada pembimbing lapangan sesuai prosedur.'
+          ]
+        };
+      } else if (mode === 'skills') {
+        parsedResult = {
+          hardSkills: ['Membaca Alat Ukur (Jangka Sorong/Mikrometer)', 'Standar K3 & 5R', 'Pengecekan Kualitas (QC)', 'Pemeliharaan Mesin Dasar', 'Microsoft Excel', `Kompetensi Dasar ${major}`],
+          softSkills: ['Disiplin & Tepat Waktu', 'Ketelitian Tinggi', 'Kerja Tim Lintas Shift', 'Siap Bekerja di Bawah Target', 'Komunikasi Kerja Jelas']
+        };
+      } else {
+        parsedResult = {
+          hrImpression: 'Struktur CV sudah mengarah ke standar industri, namun poin pengalaman dan angka hasil kerja masih bisa dipertajam agar menonjol dibanding pelamar lain.',
+          strengths: [
+            'Latar pendidikan SMK relevan dengan kebutuhan posisi operasional dan teknis.',
+            'Format tersusun rapi sehingga mudah dipindai HRD dalam waktu singkat.'
+          ],
+          improvements: [
+            'Tambahkan detail alat, mesin, atau tugas spesifik yang pernah ditangani saat PKL.',
+            'Cantumkan sertifikat pelatihan, LKS, atau kompetensi kejuruan bila ada.',
+            'Aktifkan lencana skor tes SiapKerja sebagai bukti objektif ketelitian dan kecepatan kerja.'
+          ]
+        };
+      }
+    }
+
+    res.json({
+      success: true,
+      mode,
+      provider: parsedResult ? (aiConfig.provider !== 'none' ? aiConfig.provider : 'fallback') : 'fallback',
+      result: parsedResult
+    });
+  } catch (err) {
+    console.error('[CV AI Enhance Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memproses AI CV Writer.' });
   }
 });
 

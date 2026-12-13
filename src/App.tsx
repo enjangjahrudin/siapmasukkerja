@@ -17,6 +17,7 @@ import { PsychotestHub } from './components/psychotest/PsychotestHub';
 import { WarteggCanvas } from './components/wartegg/WarteggCanvas';
 import { TipsHub } from './components/tips/TipsHub';
 import { AiInterviewSimulator } from './components/interview/AiInterviewSimulator';
+import { CvBuilderStudio } from './components/cv/CvBuilderStudio';
 import { StudentRaporModal } from './components/rapor/StudentRaporModal';
 import { FullTryoutModal } from './components/tryout/FullTryoutModal';
 import { DailyStreakModal } from './components/streak/DailyStreakModal';
@@ -72,24 +73,33 @@ export const App: React.FC = () => {
     window.scrollTo(0, 0);
   }, [activeNavTab, activeSubView]);
 
-  // Handle redirect return from Syahaja Pay checkout (?tab=interview&topup_ref=...)
+  // Handle redirect return from Syahaja Pay checkout (?tab=interview&topup_ref=... or ?tab=cv-builder&cv_pay_ref=...)
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get('tab');
       const topupRef = params.get('topup_ref');
+      const cvPayRef = params.get('cv_pay_ref');
 
-      if (!tabParam && !topupRef) return;
+      if (!tabParam && !topupRef && !cvPayRef) return;
 
       if (topupRef) {
         sessionStorage.setItem('siapkerja_pending_topup_ref', topupRef);
       }
+      if (cvPayRef) {
+        sessionStorage.setItem('siapkerja_pending_cv_ref', cvPayRef);
+      }
 
       const session = getActiveSession();
-      if (session && (tabParam === 'interview' || topupRef)) {
-        setAppScreen('main');
-        setActiveNavTab('interview');
-        setActiveSubView(null);
+      if (session) {
+        if (tabParam === 'cv-builder' || cvPayRef) {
+          setAppScreen('main');
+          setActiveSubView('cv-builder');
+        } else if (tabParam === 'interview' || topupRef) {
+          setAppScreen('main');
+          setActiveNavTab('interview');
+          setActiveSubView(null);
+        }
       }
 
       window.history.replaceState({}, '', window.location.pathname);
@@ -263,6 +273,7 @@ export const App: React.FC = () => {
       case 'arithmetic': return 'Aritmatika & Deret';
       case 'wartegg': return 'Kanvas Tes Wartegg';
       case 'interview': return 'AI Voice Interview';
+      case 'cv-builder': return 'CV Builder Pro (HRD-Ready)';
       default: return 'SMK - Siap Masuk Kerja';
     }
   };
@@ -398,6 +409,10 @@ export const App: React.FC = () => {
               <WarteggCanvas />
             )}
 
+            {activeSubView === 'cv-builder' && (
+              <CvBuilderStudio isAdmin={Boolean(currentUser?.isAdmin)} />
+            )}
+
             {/* Main 5 Navigation Tabs (Shown only when not in a test subview) */}
             {!activeSubView && (
               <>
@@ -462,6 +477,10 @@ export const App: React.FC = () => {
                     onOpenRapor={() => {
                       sounds.playClick();
                       setIsStudentRaporOpen(true);
+                    }}
+                    onOpenCvBuilder={() => {
+                      sounds.playClick();
+                      setActiveSubView('cv-builder');
                     }}
                     onOpenInstallPwa={() => {
                       sounds.playClick();
