@@ -331,7 +331,7 @@ app.use(cors({
     }
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Admin-Key', 'X-File-Name', 'Range'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Admin-Key', 'X-File-Name', 'Range', 'X-Syahaja-Signature', 'X-Syahaja-Event'],
   credentials: false
 }));
 
@@ -374,6 +374,15 @@ const interviewChatLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 40,
   message: { success: false, message: 'Batas simulasi wawancara tercapai sementara. Coba lagi dalam beberapa menit.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { xForwardedForHeader: false }
+});
+
+const paymentCreateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: { success: false, message: 'Terlalu banyak permintaan pembayaran dalam 15 menit terakhir. Silakan tunggu sebentar.' },
   standardHeaders: true,
   legacyHeaders: false,
   validate: { xForwardedForHeader: false }
@@ -664,6 +673,37 @@ try {
           notes TEXT NULL,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS payment_transactions (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          external_ref VARCHAR(100) NOT NULL UNIQUE,
+          invoice_id VARCHAR(100) NULL UNIQUE,
+          user_id VARCHAR(64) NOT NULL,
+          package_id VARCHAR(50) NOT NULL,
+          package_name VARCHAR(120) NOT NULL,
+          tokens_amount INT NOT NULL,
+          amount INT NOT NULL,
+          fee INT NOT NULL DEFAULT 0,
+          total_amount INT NOT NULL,
+          payment_method VARCHAR(32) NOT NULL DEFAULT 'QRIS',
+          payment_provider VARCHAR(32) NULL,
+          payment_url TEXT NULL,
+          snap_redirect_url TEXT NULL,
+          va_number VARCHAR(100) NULL,
+          qr_image_data_url MEDIUMTEXT NULL,
+          status ENUM('PENDING', 'PAID', 'EXPIRED', 'FAILED', 'REFUNDED') NOT NULL DEFAULT 'PENDING',
+          tokens_credited BOOLEAN NOT NULL DEFAULT FALSE,
+          paid_at DATETIME NULL,
+          expired_at DATETIME NULL,
+          raw_response JSON NULL,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_payment_user (user_id),
+          INDEX idx_payment_status (status),
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
       `);
 
@@ -2219,6 +2259,498 @@ app.post('/api/admin/interview-tokens/topup', requireAdmin, async (req, res) => 
   } catch (err) {
     console.error('[TopUp Token Error]', err);
     res.status(500).json({ success: false, message: 'Gagal menambah saldo kredit wawancara.' });
+  }
+});
+
+// ============================================================================
+// 8C. INTEGRASI PEMBAYARAN SYAHAJA PAY (SYPAY) UNTUK TOP-UP KREDIT INTERVIEW
+// ============================================================================
+const INTERVIEW_TOPUP_PACKAGES = [
+  {
+    id: 'pkg_basic',
+    tokens: 3,
+    amount: 15000,
+    badge: 'Paket Basic',
+    title: '3 Sesi Interview',
+    desc: '3 Sesi Panggilan Wawancara AI',
+    isPopular: false
+  },
+  {
+    id: 'pkg_popular',
+    tokens: 10,
+    amount: 35000,
+    badge: 'Paling Populer',
+    title: '10 Sesi Interview',
+    desc: '10 Sesi Panggilan + Evaluasi Lengkap',
+    isPopular: true
+  },
+  {
+    id: 'pkg_intensive',
+    tokens: 30,
+    amount: 75000,
+    badge: 'Paket Intensif Lolos',
+    title: '30 Sesi Interview',
+    desc: '30 Sesi Panggilan + Rekaman Transkrip',
+    isPopular: false
+  }
+];
+
+const SYAHAJA_ALLOWED_METHODS = ['QRIS', 'VA_BCA', 'VA_BRI', 'VA_MANDIRI', 'VA_BNI', 'VA_PERMATA'];
+
+function getSyahajaConfig() {
+  const gatewayUrl = (process.env.SYAHAJA_GATEWAY_URL || 'https://sypay.buatdigital.id').trim().replace(/\/+$/, '');
+  const clientKey = (process.env.SYAHAJA_CLIENT_KEY || '').trim();
+  const secretKey = (process.env.SYAHAJA_SECRET_KEY || '').trim();
+  const appPublicUrl = (process.env.APP_PUBLIC_URL || 'https://siapkerja.buatdigital.id').trim().replace(/\/+$/, '');
+  const isConfigured = Boolean(gatewayUrl && clientKey && secretKey && !secretKey.includes('IsiDengan'));
+  return { gatewayUrl, clientKey, secretKey, appPublicUrl, isConfigured };
+}
+
+function signSyahajaPayload(payload, secretKey) {
+  const content = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  return crypto.createHmac('sha256', secretKey).update(content).digest('hex');
+}
+
+function verifySyahajaSignature(payload, signature, secretKey) {
+  if (!signature || !secretKey || typeof signature !== 'string') return false;
+  const expected = signSyahajaPayload(payload, secretKey);
+  try {
+    const sigBuf = Buffer.from(signature.trim(), 'hex');
+    const expBuf = Buffer.from(expected, 'hex');
+    if (sigBuf.length === 0 || sigBuf.length !== expBuf.length) return false;
+    return crypto.timingSafeEqual(sigBuf, expBuf);
+  } catch (_) {
+    return false;
+  }
+}
+
+function toMysqlDateTime(value) {
+  if (!value) return null;
+  const dt = new Date(value);
+  if (isNaN(dt.getTime())) return null;
+  return dt.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function serializePaymentTransaction(row) {
+  if (!row) return null;
+  return {
+    externalRef: row.external_ref,
+    invoiceId: row.invoice_id || null,
+    userId: row.user_id,
+    packageId: row.package_id,
+    packageName: row.package_name,
+    tokensAmount: Number(row.tokens_amount || 0),
+    amount: Number(row.amount || 0),
+    fee: Number(row.fee || 0),
+    totalAmount: Number(row.total_amount || row.amount || 0),
+    paymentMethod: row.payment_method,
+    paymentProvider: row.payment_provider || null,
+    paymentUrl: row.payment_url || null,
+    snapRedirectUrl: row.snap_redirect_url || null,
+    vaNumber: row.va_number || null,
+    qrImageDataUrl: row.qr_image_data_url || null,
+    status: row.status,
+    tokensCredited: Boolean(row.tokens_credited),
+    paidAt: row.paid_at || null,
+    expiredAt: row.expired_at || null,
+    createdAt: row.created_at || null
+  };
+}
+
+/**
+ * Atomic & idempotent fulfillment: memastikan kredit interview hanya ditambahkan 1x walau webhook & polling datang bersamaan.
+ */
+async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = null, paidAt = null }) {
+  if (!externalRef && !invoiceId) {
+    return { found: false };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    let rows = [];
+    if (externalRef && invoiceId) {
+      [rows] = await conn.query(
+        'SELECT * FROM payment_transactions WHERE external_ref = ? OR invoice_id = ? LIMIT 1 FOR UPDATE',
+        [externalRef, invoiceId]
+      );
+    } else if (externalRef) {
+      [rows] = await conn.query(
+        'SELECT * FROM payment_transactions WHERE external_ref = ? LIMIT 1 FOR UPDATE',
+        [externalRef]
+      );
+    } else {
+      [rows] = await conn.query(
+        'SELECT * FROM payment_transactions WHERE invoice_id = ? LIMIT 1 FOR UPDATE',
+        [invoiceId]
+      );
+    }
+
+    if (rows.length === 0) {
+      await conn.rollback();
+      return { found: false };
+    }
+
+    const tx = rows[0];
+    if (tx.tokens_credited) {
+      const [uRows] = await conn.query('SELECT interview_tokens FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+      await conn.commit();
+      return {
+        found: true,
+        alreadyCredited: true,
+        creditedNow: false,
+        transaction: tx,
+        interviewTokens: uRows[0]?.interview_tokens ?? 0
+      };
+    }
+
+    const paidAtMysql = toMysqlDateTime(paidAt);
+    const [txUpdate] = await conn.query(
+      `UPDATE payment_transactions
+       SET status = 'PAID', tokens_credited = TRUE, paid_at = COALESCE(?, NOW()), updated_at = NOW()
+       WHERE id = ? AND tokens_credited = FALSE`,
+      [paidAtMysql, tx.id]
+    );
+
+    if (txUpdate.affectedRows === 1) {
+      await conn.query(
+        'UPDATE users SET interview_tokens = COALESCE(interview_tokens, 0) + ?, last_active = NOW() WHERE id = ?',
+        [Number(tx.tokens_amount || 0), tx.user_id]
+      );
+    }
+
+    const [updatedTxRows] = await conn.query('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1', [tx.id]);
+    const [userRows] = await conn.query('SELECT interview_tokens FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+
+    await conn.commit();
+    return {
+      found: true,
+      alreadyCredited: false,
+      creditedNow: txUpdate.affectedRows === 1,
+      transaction: updatedTxRows[0] || tx,
+      interviewTokens: userRows[0]?.interview_tokens ?? 0
+    };
+  } catch (err) {
+    try { await conn.rollback(); } catch (_) {}
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+// Ambil saldo token terbaru langsung dari MySQL
+app.get('/api/user/interview-tokens/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const [rows] = await pool.query('SELECT id, is_admin, interview_tokens FROM users WHERE id = ? LIMIT 1', [userId]);
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+    const u = rows[0];
+    const balance = u.interview_tokens !== undefined && u.interview_tokens !== null
+      ? Number(u.interview_tokens)
+      : (u.is_admin ? 99 : 1);
+    res.json({ success: true, interviewTokens: balance });
+  } catch (err) {
+    console.error('[Get Interview Tokens Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal membaca saldo kredit interview.' });
+  }
+});
+
+// Katalog paket top-up resmi dari server
+app.get('/api/payment/packages', (req, res) => {
+  const syConfig = getSyahajaConfig();
+  res.json({
+    success: true,
+    gatewayConfigured: syConfig.isConfigured,
+    allowedMethods: SYAHAJA_ALLOWED_METHODS,
+    packages: INTERVIEW_TOPUP_PACKAGES
+  });
+});
+
+// Buat invoice top-up via Syahaja Pay (SyPay)
+app.post('/api/payment/topup/create', paymentCreateLimiter, async (req, res) => {
+  try {
+    const { userId, packageId, paymentMethod = 'QRIS' } = req.body || {};
+    if (!userId || !packageId) {
+      return res.status(400).json({ success: false, message: 'userId dan packageId wajib diisi.' });
+    }
+
+    const pkg = INTERVIEW_TOPUP_PACKAGES.find(p => p.id === packageId);
+    if (!pkg) {
+      return res.status(400).json({ success: false, message: 'Paket top-up tidak valid.' });
+    }
+
+    const methodUpper = String(paymentMethod || 'QRIS').toUpperCase();
+    if (!SYAHAJA_ALLOWED_METHODS.includes(methodUpper)) {
+      return res.status(400).json({ success: false, message: 'Metode pembayaran tidak didukung.' });
+    }
+
+    const syConfig = getSyahajaConfig();
+    if (!syConfig.isConfigured) {
+      return res.status(503).json({
+        success: false,
+        message: 'Gateway pembayaran Syahaja Pay belum dikonfigurasi di server (.env).'
+      });
+    }
+
+    const [userRows] = await pool.query(
+      'SELECT id, name, email, phone FROM users WHERE id = ? LIMIT 1',
+      [userId]
+    );
+    if (userRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Akun pengguna tidak ditemukan di database.' });
+    }
+    const user = userRows[0];
+
+    const externalRef = `SIAPKERJA-TOPUP-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const invoicePayload = {
+      external_ref: externalRef,
+      title: `Top Up ${pkg.tokens} Kredit AI Interview (${pkg.badge})`,
+      amount: pkg.amount,
+      payment_method: methodUpper,
+      payer_name: user.name || 'Peserta SiapKerja',
+      payer_email: user.email || undefined,
+      payer_phone: user.phone || undefined,
+      callback_url: `${syConfig.appPublicUrl}/api/payment/syahaja-webhook`,
+      redirect_url: `${syConfig.appPublicUrl}/?tab=interview&topup_ref=${externalRef}`
+    };
+
+    // Hapus key undefined agar payload & signature identik dengan body JSON yang dikirim
+    Object.keys(invoicePayload).forEach(k => invoicePayload[k] === undefined && delete invoicePayload[k]);
+
+    const signature = signSyahajaPayload(invoicePayload, syConfig.secretKey);
+    const syRes = await fetch(`${syConfig.gatewayUrl}/api/v1/invoices`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Client-Key': syConfig.clientKey,
+        'X-Signature': signature
+      },
+      body: JSON.stringify(invoicePayload)
+    });
+
+    const syBody = await syRes.json().catch(() => ({}));
+    if (!syRes.ok || !syBody?.data?.invoice_id) {
+      const errMsg = syBody?.message || `HTTP ${syRes.status} dari Syahaja Pay`;
+      console.error('[SyPay Create Invoice Failed]', errMsg, syBody);
+      return res.status(502).json({
+        success: false,
+        message: `Gagal membuat tagihan pembayaran: ${errMsg}`
+      });
+    }
+
+    const inv = syBody.data;
+    const fee = Number(inv.fee || 0);
+    const totalAmount = Number(inv.total_amount || (pkg.amount + fee));
+
+    await pool.query(
+      `INSERT INTO payment_transactions (
+        external_ref, invoice_id, user_id, package_id, package_name, tokens_amount,
+        amount, fee, total_amount, payment_method, payment_provider, payment_url,
+        snap_redirect_url, va_number, qr_image_data_url, status, tokens_credited, expired_at, raw_response
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', FALSE, ?, ?)`,
+      [
+        externalRef,
+        inv.invoice_id,
+        user.id,
+        pkg.id,
+        `${pkg.title} (${pkg.badge})`,
+        pkg.tokens,
+        pkg.amount,
+        fee,
+        totalAmount,
+        inv.payment_method || methodUpper,
+        inv.payment_provider || null,
+        inv.payment_url || null,
+        inv.snap_redirect_url || null,
+        inv.va_number || null,
+        inv.qr_image_data_url || null,
+        toMysqlDateTime(inv.expired_at),
+        JSON.stringify(inv)
+      ]
+    );
+
+    const [createdRows] = await pool.query(
+      'SELECT * FROM payment_transactions WHERE external_ref = ? LIMIT 1',
+      [externalRef]
+    );
+
+    console.log(`[SyPay Invoice Created] ref=${externalRef} inv=${inv.invoice_id} user=${user.id} pkg=${pkg.id} method=${methodUpper}`);
+    res.status(201).json({
+      success: true,
+      transaction: serializePaymentTransaction(createdRows[0])
+    });
+  } catch (err) {
+    console.error('[SyPay Create Error]', err);
+    res.status(500).json({ success: false, message: 'Terjadi kesalahan saat memproses permintaan pembayaran.' });
+  }
+});
+
+// Cek status pembayaran (dengan sinkronisasi aktif ke Syahaja Pay jika masih PENDING)
+app.get('/api/payment/status/:externalRef', async (req, res) => {
+  try {
+    const { externalRef } = req.params;
+    const { userId } = req.query;
+
+    const [rows] = await pool.query(
+      'SELECT * FROM payment_transactions WHERE external_ref = ? LIMIT 1',
+      [externalRef]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Transaksi pembayaran tidak ditemukan.' });
+    }
+
+    let tx = rows[0];
+    if (userId && String(tx.user_id) !== String(userId)) {
+      return res.status(403).json({ success: false, message: 'Akses ke transaksi ini ditolak.' });
+    }
+
+    const syConfig = getSyahajaConfig();
+    if (tx.status === 'PENDING' && tx.invoice_id && syConfig.gatewayUrl) {
+      try {
+        const statusRes = await fetch(`${syConfig.gatewayUrl}/api/v1/invoices/${encodeURIComponent(tx.invoice_id)}/status`);
+        const statusBody = await statusRes.json().catch(() => ({}));
+        const upstreamStatus = String(statusBody?.data?.status || '').toUpperCase();
+
+        if (upstreamStatus === 'PAID') {
+          const fulfilled = await fulfillPaidTopUpTransaction({
+            externalRef: tx.external_ref,
+            invoiceId: tx.invoice_id,
+            paidAt: statusBody?.data?.paid_at
+          });
+          if (fulfilled.found) {
+            tx = fulfilled.transaction;
+            return res.json({
+              success: true,
+              status: tx.status,
+              tokensCredited: Boolean(tx.tokens_credited),
+              interviewTokens: fulfilled.interviewTokens,
+              transaction: serializePaymentTransaction(tx)
+            });
+          }
+        } else if (upstreamStatus === 'EXPIRED' || upstreamStatus === 'REFUNDED') {
+          await pool.query(
+            'UPDATE payment_transactions SET status = ?, updated_at = NOW() WHERE id = ? AND status = ?',
+            [upstreamStatus, tx.id, 'PENDING']
+          );
+          const [refetched] = await pool.query('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1', [tx.id]);
+          if (refetched[0]) tx = refetched[0];
+        }
+      } catch (upstreamErr) {
+        console.warn('[SyPay Status Upstream Poll Warning]', upstreamErr.message);
+      }
+    }
+
+    // Jika sudah PAID di DB namun karena skenario langka tokens_credited belum true, pastikan ter-credit
+    if (tx.status === 'PAID' && !tx.tokens_credited) {
+      const fulfilled = await fulfillPaidTopUpTransaction({ externalRef: tx.external_ref });
+      if (fulfilled.found) tx = fulfilled.transaction;
+    }
+
+    const [uRows] = await pool.query('SELECT interview_tokens FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+    res.json({
+      success: true,
+      status: tx.status,
+      tokensCredited: Boolean(tx.tokens_credited),
+      interviewTokens: uRows[0]?.interview_tokens ?? undefined,
+      transaction: serializePaymentTransaction(tx)
+    });
+  } catch (err) {
+    console.error('[SyPay Status Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memeriksa status pembayaran.' });
+  }
+});
+
+// Riwayat 10 transaksi top-up terakhir user
+app.get('/api/payment/history/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const [rows] = await pool.query(
+      'SELECT * FROM payment_transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 10',
+      [userId]
+    );
+    res.json({
+      success: true,
+      transactions: rows.map(serializePaymentTransaction)
+    });
+  } catch (err) {
+    console.error('[SyPay History Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memuat riwayat transaksi top-up.' });
+  }
+});
+
+// Webhook resmi dari Syahaja Pay (HMAC SHA-256 Verified)
+app.post('/api/payment/syahaja-webhook', async (req, res) => {
+  try {
+    const syConfig = getSyahajaConfig();
+    if (!syConfig.secretKey || syConfig.secretKey.includes('IsiDengan')) {
+      console.error('[SyPay Webhook] SYAHAJA_SECRET_KEY belum dikonfigurasi.');
+      return res.status(503).json({ received: false, message: 'Gateway secret not configured' });
+    }
+
+    const signature = req.headers['x-syahaja-signature'];
+    const isValid = verifySyahajaSignature(req.body, signature, syConfig.secretKey);
+    if (!isValid) {
+      console.warn('[SyPay Webhook] Invalid HMAC signature rejected.');
+      return res.status(401).json({ received: false, message: 'Invalid signature' });
+    }
+
+    const event = req.body?.event || req.headers['x-syahaja-event'] || '';
+    const data = req.body?.data || {};
+    const invoiceId = data.invoice_id || null;
+    const externalRef = data.external_ref || null;
+    const txStatus = String(data.status || '').toUpperCase();
+
+    console.log(`[SyPay Webhook] Event=${event} Status=${txStatus} Ref=${externalRef} Inv=${invoiceId}`);
+
+    if (event === 'payment.success' || txStatus === 'PAID') {
+      const fulfilled = await fulfillPaidTopUpTransaction({
+        externalRef,
+        invoiceId,
+        paidAt: data.paid_at
+      });
+      if (fulfilled.found && fulfilled.creditedNow) {
+        console.log(`[SyPay Webhook] Credited +${fulfilled.transaction.tokens_amount} tokens to user ${fulfilled.transaction.user_id} (new balance: ${fulfilled.interviewTokens})`);
+      }
+    } else if (event === 'payment.refunded' || txStatus === 'REFUNDED' || txStatus === 'PARTIAL_REFUND') {
+      const conn = await pool.getConnection();
+      try {
+        await conn.beginTransaction();
+        const [rows] = await conn.query(
+          'SELECT * FROM payment_transactions WHERE external_ref = ? OR invoice_id = ? LIMIT 1 FOR UPDATE',
+          [externalRef, invoiceId]
+        );
+        if (rows.length > 0) {
+          const tx = rows[0];
+          const isFullRefund = txStatus === 'REFUNDED' || Number(data.refunded_amount || 0) >= Number(tx.total_amount || tx.amount || 0);
+          if (tx.status !== 'REFUNDED') {
+            await conn.query(
+              "UPDATE payment_transactions SET status = 'REFUNDED', updated_at = NOW() WHERE id = ?",
+              [tx.id]
+            );
+            if (isFullRefund && tx.tokens_credited) {
+              await conn.query(
+                'UPDATE users SET interview_tokens = GREATEST(0, COALESCE(interview_tokens, 0) - ?), last_active = NOW() WHERE id = ?',
+                [Number(tx.tokens_amount || 0), tx.user_id]
+              );
+            }
+          }
+        }
+        await conn.commit();
+      } catch (refundErr) {
+        try { await conn.rollback(); } catch (_) {}
+        console.error('[SyPay Webhook Refund Error]', refundErr);
+      } finally {
+        conn.release();
+      }
+    }
+
+    return res.json({ received: true });
+  } catch (err) {
+    console.error('[SyPay Webhook Error]', err);
+    return res.status(500).json({ received: false, message: 'Internal server error' });
   }
 });
 

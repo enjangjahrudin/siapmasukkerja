@@ -49,7 +49,12 @@ import {
   ArrowLeft,
   Calendar,
   Trash2,
-  Keyboard
+  Keyboard,
+  ExternalLink,
+  Copy,
+  QrCode,
+  Loader2,
+  RefreshCw
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useTheme } from '../../utils/theme-context';
@@ -57,10 +62,29 @@ import {
   getUserInterviewTokens, 
   syncDeductInterviewToken,
   syncTopUpInterviewTokens,
+  syncFetchInterviewTokens,
+  createSyPayTopUpInvoice,
+  checkSyPayTopUpStatus,
+  fetchSyPayTopUpHistory,
+  SyPayTransaction,
   getActiveSession,
   updateActiveUserScore,
   recordUserTestResult
 } from '../../utils/auth-storage';
+
+const TOPUP_PACKAGES = [
+  { id: 'pkg_basic', amount: 3, priceNum: 15000, price: 'Rp 15.000', badge: 'Paket Basic', desc: '3 Sesi Panggilan Wawancara AI', isPopular: false },
+  { id: 'pkg_popular', amount: 10, priceNum: 35000, price: 'Rp 35.000', badge: 'Paling Populer', desc: '10 Sesi Panggilan + Evaluasi Lengkap', isPopular: true },
+  { id: 'pkg_intensive', amount: 30, priceNum: 75000, price: 'Rp 75.000', badge: 'Paket Intensif Lolos', desc: '30 Sesi Panggilan + Rekaman Transkrip', isPopular: false }
+] as const;
+
+const SYPAY_PAYMENT_METHODS = [
+  { id: 'QRIS', label: 'QRIS', sublabel: 'QRIS (GoPay/DANA/OVO/m-Banking)' },
+  { id: 'VA_BCA', label: 'VA BCA', sublabel: 'Virtual Account BCA' },
+  { id: 'VA_BRI', label: 'VA BRI', sublabel: 'Virtual Account BRI' },
+  { id: 'VA_MANDIRI', label: 'VA Mandiri', sublabel: 'Virtual Account Mandiri' },
+  { id: 'VA_BNI', label: 'VA BNI', sublabel: 'Virtual Account BNI' }
+] as const;
 
 interface AiInterviewSimulatorProps {
   targetRole: TargetRole;
@@ -128,8 +152,18 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   // Tokens / Credit System State
   const [tokenBalance, setTokenBalance] = useState<number>(() => getUserInterviewTokens());
   const [isTopUpModalOpen, setIsTopUpModalOpen] = useState<boolean>(false);
-  const [selectedTopUpPackage, setSelectedTopUpPackage] = useState<number | null>(null);
+  const [selectedTopUpPackage, setSelectedTopUpPackage] = useState<string>('pkg_popular');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>('QRIS');
+  const [topUpModalTab, setTopUpModalTab] = useState<'buy' | 'history'>('buy');
+  const [activeTopUpTx, setActiveTopUpTx] = useState<SyPayTransaction | null>(null);
+  const [isCreatingInvoice, setIsCreatingInvoice] = useState<boolean>(false);
+  const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
+  const [topUpErrorNotice, setTopUpErrorNotice] = useState<string | null>(null);
   const [topUpSuccessNotice, setTopUpSuccessNotice] = useState<string | null>(null);
+  const [topUpHistory, setTopUpHistory] = useState<SyPayTransaction[]>([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState<boolean>(false);
+  const [copiedVaFeedback, setCopiedVaFeedback] = useState<boolean>(false);
+  const celebratedRefIds = useRef<Set<string>>(new Set());
   const [micPermissionBlocked, setMicPermissionBlocked] = useState<boolean>(false);
   const [speechRecognitionSupported, setSpeechRecognitionSupported] = useState<boolean>(true);
   const [isTestingVoice, setIsTestingVoice] = useState<boolean>(false);
@@ -223,16 +257,65 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     setAutoSubmitCountdown(null);
   };
 
-  // Synchronize Token Balance with storage & events
+  // Synchronize Token Balance with storage, server & redirect return
   useEffect(() => {
     const handleTokenUpdate = (e: any) => {
       setTokenBalance(e.detail ?? getUserInterviewTokens());
     };
     window.addEventListener('siapkerja_tokens_updated', handleTokenUpdate);
+
+    if (activeUser?.id) {
+      syncFetchInterviewTokens(activeUser.id).then((bal) => {
+        setTokenBalance(bal);
+      });
+    }
+
+    try {
+      const pendingRef = sessionStorage.getItem('siapkerja_pending_topup_ref');
+      if (pendingRef) {
+        setIsTopUpModalOpen(true);
+        setTopUpModalTab('buy');
+        verifyTopUpStatus(pendingRef);
+      }
+    } catch (_) {}
+
     return () => {
       window.removeEventListener('siapkerja_tokens_updated', handleTokenUpdate);
     };
   }, []);
+
+  // Auto-poll payment status every 4s while modal shows a PENDING invoice
+  useEffect(() => {
+    if (!isTopUpModalOpen || !activeTopUpTx || activeTopUpTx.status !== 'PENDING') {
+      return;
+    }
+
+    const pollInterval = window.setInterval(() => {
+      verifyTopUpStatus(activeTopUpTx.externalRef, true);
+    }, 4000);
+
+    return () => {
+      window.clearInterval(pollInterval);
+    };
+  }, [isTopUpModalOpen, activeTopUpTx?.externalRef, activeTopUpTx?.status]);
+
+  // Fetch user's Syahaja Pay transaction history when opening Riwayat tab
+  useEffect(() => {
+    if (!isTopUpModalOpen || topUpModalTab !== 'history' || !activeUser?.id) {
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingHistory(true);
+    fetchSyPayTopUpHistory(activeUser.id).then((list) => {
+      if (!cancelled) {
+        setTopUpHistory(list);
+        setIsLoadingHistory(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isTopUpModalOpen, topUpModalTab, activeUser?.id]);
 
   // Synchronize Interview History on Mount & Updates
   useEffect(() => {
@@ -860,18 +943,109 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
     setInterviewSessions(prev => prev.filter(s => s.id !== sessionId));
   };
 
-  // Top Up Tokens Handler
+  // Top Up Tokens Handler (Admin Instant Test Shortcut)
   const handleTopUpTokens = async (amount: number, packageName: string) => {
     sounds.playCorrect();
     const newBal = await syncTopUpInterviewTokens(amount, activeUser?.id);
     setTokenBalance(newBal);
-    setTopUpSuccessNotice(`🎉 Berhasil Top Up ${amount} Kredit Interview (${packageName})! Saldo Anda sekarang: ${newBal} Kredit.`);
+    setTopUpErrorNotice(null);
+    setTopUpSuccessNotice(`Berhasil menambah ${amount} Kredit Interview (${packageName}). Saldo Anda sekarang: ${newBal} Sesi.`);
     confetti({ particleCount: 50, spread: 60 });
     setTimeout(() => {
       setTopUpSuccessNotice(null);
       setIsTopUpModalOpen(false);
     }, 1800);
   };
+
+  // Verify Syahaja Pay Invoice Status
+  const verifyTopUpStatus = async (externalRef: string, silent = false) => {
+    if (!externalRef) return;
+    if (!silent) setIsCheckingStatus(true);
+    setTopUpErrorNotice(null);
+
+    try {
+      const res = await checkSyPayTopUpStatus(externalRef, activeUser?.id);
+      if (res.success && res.transaction) {
+        setActiveTopUpTx(res.transaction);
+        if (typeof res.interviewTokens === 'number') {
+          setTokenBalance(res.interviewTokens);
+        }
+
+        const isNowPaid = res.status === 'PAID' || res.tokensCredited;
+        if (isNowPaid) {
+          try { sessionStorage.removeItem('siapkerja_pending_topup_ref'); } catch (_) {}
+          if (!celebratedRefIds.current.has(externalRef)) {
+            celebratedRefIds.current.add(externalRef);
+            sounds.playCorrect();
+            confetti({ particleCount: 65, spread: 70 });
+          }
+          setTopUpSuccessNotice(
+            `Pembayaran Lunas! +${res.transaction.tokensAmount} Kredit AI Interview (${res.transaction.packageName}) telah ditambahkan ke akun Anda.`
+          );
+          if (activeUser?.id) {
+            fetchSyPayTopUpHistory(activeUser.id).then(setTopUpHistory);
+          }
+        } else if (res.status === 'EXPIRED' || res.status === 'FAILED') {
+          try { sessionStorage.removeItem('siapkerja_pending_topup_ref'); } catch (_) {}
+          setTopUpErrorNotice(`Tagihan ${res.transaction.invoiceId || externalRef} telah ${res.status === 'EXPIRED' ? 'kedaluwarsa' : 'gagal'}. Silakan buat tagihan baru.`);
+        }
+      } else if (!silent && res.message) {
+        setTopUpErrorNotice(res.message);
+      }
+    } finally {
+      if (!silent) setIsCheckingStatus(false);
+    }
+  };
+
+  // Create Syahaja Pay Top-Up Invoice Handler
+  const handleCreateSyPayInvoice = async () => {
+    if (!activeUser?.id) {
+      setTopUpErrorNotice('Sesi pengguna tidak ditemukan. Silakan login ulang.');
+      return;
+    }
+
+    sounds.playClick();
+    setIsCreatingInvoice(true);
+    setTopUpErrorNotice(null);
+    setTopUpSuccessNotice(null);
+
+    const res = await createSyPayTopUpInvoice({
+      userId: activeUser.id,
+      packageId: selectedTopUpPackage,
+      paymentMethod: selectedPaymentMethod
+    });
+
+    setIsCreatingInvoice(false);
+
+    if (!res.success || !res.transaction) {
+      sounds.playWrong();
+      setTopUpErrorNotice(res.message || 'Gagal membuat tagihan Syahaja Pay.');
+      return;
+    }
+
+    const tx = res.transaction;
+    setActiveTopUpTx(tx);
+    try {
+      sessionStorage.setItem('siapkerja_pending_topup_ref', tx.externalRef);
+    } catch (_) {}
+
+    if (tx.paymentUrl) {
+      try {
+        window.open(tx.paymentUrl, '_blank', 'noopener,noreferrer');
+      } catch (_) {}
+    }
+  };
+
+  const handleCopyVaNumber = async (va: string) => {
+    try {
+      await navigator.clipboard.writeText(va);
+      sounds.playClick();
+      setCopiedVaFeedback(true);
+      setTimeout(() => setCopiedVaFeedback(false), 1800);
+    } catch (_) {}
+  };
+
+  const formatIdr = (num: number) => `Rp ${Number(num || 0).toLocaleString('id-ID')}`;
 
   return (
     <div className={`w-full max-w-4xl mx-auto space-y-3 select-none transition-colors ${
@@ -1978,100 +2152,466 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
       )}
 
       {/* =================================================================== */}
-      {/* 4. TOP UP TOKEN MODAL                                              */}
+      {/* 4. TOP UP TOKEN MODAL (SYAHAJA PAY INTEGRATED)                     */}
       {/* =================================================================== */}
       {isTopUpModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className={`w-full max-w-md border rounded-3xl p-5 sm:p-6 shadow-2xl relative space-y-4 ${
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+          <div className={`w-full max-w-md border rounded-3xl p-5 sm:p-6 shadow-2xl relative space-y-4 my-auto max-h-[92dvh] overflow-y-auto ${
             isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
           }`}>
-            
             <button
+              type="button"
               onClick={() => {
                 sounds.playClick();
                 setIsTopUpModalOpen(false);
               }}
-              className="absolute top-4 right-4 p-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 hover:text-white"
+              className={`absolute top-4 right-4 p-1.5 rounded-full transition-colors ${
+                isDark ? 'bg-slate-800 text-slate-400 hover:text-white' : 'bg-slate-100 text-slate-500 hover:text-slate-900'
+              }`}
+              aria-label="Tutup modal top up"
             >
               <X className="w-4 h-4" />
             </button>
 
-            <div className="text-center space-y-1">
-              <div className="w-12 h-12 rounded-2xl bg-amber-400/20 text-amber-500 flex items-center justify-center mx-auto mb-2">
-                <Coins className="w-6 h-6 fill-amber-400" />
+            {/* Header */}
+            <div className="text-center space-y-1.5 pr-6 pl-6">
+              <div className="w-11 h-11 rounded-2xl bg-amber-400/20 text-amber-500 flex items-center justify-center mx-auto">
+                <Coins className="w-5 h-5 fill-amber-400" />
               </div>
-              <h3 className="text-lg font-black tracking-tight">Top Up Saldo Kredit AI Interview</h3>
-              {isAdmin ? (
-                <div className="p-2.5 bg-purple-500/15 border border-purple-500/30 rounded-xl text-purple-300 text-[11px] font-semibold text-left">
-                  🛠️ <strong>Mode Pengujian Administrator</strong>: Anda dapat menambah kredit uji coba secara instan tanpa gateway pembayaran.
-                </div>
-              ) : (
-                <div className="p-2.5 bg-amber-500/15 border border-amber-500/30 rounded-xl text-amber-300 text-[11px] font-semibold text-left">
-                  🔒 <strong>Fitur Top Up Kredit Sedang Dalam Tahap Pengembangan (Coming Soon)</strong>: Integrasi gateway pembayaran otomatis sedang disiapkan.
-                </div>
-              )}
+              <h3 className="text-lg font-black tracking-tight">Top Up Kredit AI Interview</h3>
+              <p className={`text-[11px] font-medium ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Pembayaran otomatis terhubung dengan <strong>Syahaja Pay</strong> · Saldo saat ini:{' '}
+                <strong className={isDark ? 'text-amber-300' : 'text-amber-600'}>{tokenBalance} Sesi</strong>
+              </p>
             </div>
 
+            {/* Modal Sub-Tabs: Beli Paket vs Riwayat */}
+            <div className={`grid grid-cols-2 gap-1 p-1 rounded-xl border ${
+              isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'
+            }`}>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setTopUpModalTab('buy');
+                }}
+                className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  topUpModalTab === 'buy'
+                    ? 'bg-brand-600 text-white shadow-sm'
+                    : isDark
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>Beli Paket</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setTopUpModalTab('history');
+                }}
+                className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                  topUpModalTab === 'history'
+                    ? 'bg-brand-600 text-white shadow-sm'
+                    : isDark
+                    ? 'text-slate-400 hover:text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Riwayat</span>
+              </button>
+            </div>
+
+            {/* Feedback Notices */}
             {topUpSuccessNotice && (
-              <div className="p-3 bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs rounded-xl font-bold text-center">
-                {topUpSuccessNotice}
+              <div className={`p-3.5 rounded-2xl border text-xs font-bold space-y-2 ${
+                isDark
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}>
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <span>{topUpSuccessNotice}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setActiveTopUpTx(null);
+                    setTopUpSuccessNotice(null);
+                    setIsTopUpModalOpen(false);
+                  }}
+                  className="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+                >
+                  Lanjut Mulai Wawancara
+                </button>
               </div>
             )}
 
-            {/* Pricing Packages */}
-            <div className="space-y-2.5">
-              {[
-                { id: 1, amount: 3, price: 'Rp 15.000', badge: 'Paket Basic', desc: '3 Sesi Panggilan Wawancara AI' },
-                { id: 2, amount: 10, price: 'Rp 35.000', badge: 'Paling Populer ⭐', desc: '10 Sesi Panggilan + Evaluasi Lengkap', isPopular: true },
-                { id: 3, amount: 30, price: 'Rp 75.000', badge: 'Paket Intensif Lolos', desc: '30 Sesi Panggilan + Rekaman Transkrip' }
-              ].map(pkg => (
-                <div
-                  key={pkg.id}
-                  onClick={() => setSelectedTopUpPackage(pkg.id)}
-                  className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
-                    selectedTopUpPackage === pkg.id
-                      ? 'border-amber-400 bg-amber-400/10 ring-2 ring-amber-400/20'
-                      : isDark
-                        ? 'border-slate-800 bg-slate-800/40 hover:bg-slate-800'
-                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-black">{pkg.amount} Sesi Interview</span>
-                      <span className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full ${
-                        pkg.isPopular ? 'bg-amber-400 text-slate-950' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                      }`}>
-                        {pkg.badge}
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-slate-400">{pkg.desc}</p>
-                  </div>
+            {topUpErrorNotice && (
+              <div className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 ${
+                isDark
+                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
+              }`}>
+                <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <span>{topUpErrorNotice}</span>
+              </div>
+            )}
 
-                  <div className="text-right">
-                    <span className="text-xs font-black text-amber-500 block">{pkg.price}</span>
+            {/* TAB 1: BELI PAKET */}
+            {topUpModalTab === 'buy' && (
+              <>
+                {activeTopUpTx && activeTopUpTx.status === 'PENDING' ? (
+                  /* ACTIVE PENDING INVOICE VIEW */
+                  <div className="space-y-3.5">
+                    <div className={`p-4 rounded-2xl border space-y-3 ${
+                      isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+                    }`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`font-mono text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
+                          isDark ? 'bg-amber-500/15 border-amber-500/40 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-700'
+                        }`}>
+                          MENUNGGU PEMBAYARAN
+                        </span>
+                        <span className={`font-mono text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                          {activeTopUpTx.invoiceId || activeTopUpTx.externalRef}
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="text-sm font-black">{activeTopUpTx.packageName}</div>
+                        <div className={`text-xs mt-0.5 flex items-center justify-between ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                          <span>Metode: <strong>{activeTopUpTx.paymentMethod}</strong></span>
+                          {activeTopUpTx.fee > 0 && (
+                            <span>Termasuk biaya layanan {formatIdr(activeTopUpTx.fee)}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className={`pt-2 border-t flex items-baseline justify-between ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                        <span className={`text-xs font-semibold ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Total Tagihan</span>
+                        <span className="font-mono text-lg font-black text-amber-500">
+                          {formatIdr(activeTopUpTx.totalAmount)}
+                        </span>
+                      </div>
+
+                      {/* Inline QR Code Preview if available */}
+                      {activeTopUpTx.qrImageDataUrl && (
+                        <div className={`p-3 rounded-xl border text-center space-y-2 ${
+                          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                        }`}>
+                          <div className={`text-[11px] font-bold flex items-center justify-center gap-1.5 ${
+                            isDark ? 'text-slate-300' : 'text-slate-700'
+                          }`}>
+                            <QrCode className="w-3.5 h-3.5 text-brand-500" />
+                            <span>Scan QRIS via e-Wallet / m-Banking</span>
+                          </div>
+                          <img
+                            src={activeTopUpTx.qrImageDataUrl}
+                            alt="QRIS Syahaja Pay"
+                            className="w-44 h-44 mx-auto rounded-lg bg-white p-1.5 object-contain"
+                          />
+                        </div>
+                      )}
+
+                      {/* Inline Virtual Account Copy Box if available */}
+                      {activeTopUpTx.vaNumber && (
+                        <div className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+                          isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+                        }`}>
+                          <div className="min-w-0">
+                            <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                              Nomor Virtual Account
+                            </span>
+                            <span className="font-mono text-sm font-black tracking-wider break-all">
+                              {activeTopUpTx.vaNumber}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyVaNumber(activeTopUpTx.vaNumber || '')}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 shrink-0 ${
+                              isDark
+                                ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                                : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                            }`}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>{copiedVaFeedback ? 'Tersalin!' : 'Salin VA'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {activeTopUpTx.expiredAt && (
+                        <div className={`text-[11px] flex items-center gap-1.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Batas bayar: {new Date(activeTopUpTx.expiredAt).toLocaleString('id-ID')}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Explicit External Link to Syahaja Pay Checkout */}
+                    {activeTopUpTx.paymentUrl && (
+                      <a
+                        href={activeTopUpTx.paymentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full py-3 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <span>Buka Halaman Pembayaran Syahaja Pay</span>
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    )}
+
+                    {/* Auto-Poll Indicator & Manual Refresh */}
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className={`text-[11px] flex items-center gap-1.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-500 shrink-0" />
+                        <span>Cek otomatis tiap 4 detik...</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isCheckingStatus}
+                        onClick={() => verifyTopUpStatus(activeTopUpTx.externalRef)}
+                        className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                          isDark
+                            ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                            : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+                        }`}
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isCheckingStatus ? 'animate-spin' : ''}`} />
+                        <span>Cek Status</span>
+                      </button>
+                    </div>
+
                     <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!isAdmin) {
-                          alert('Fitur Top Up Kredit sedang dalam tahap pengembangan (Coming Soon).');
-                          return;
-                        }
-                        handleTopUpTokens(pkg.amount, pkg.badge);
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        try { sessionStorage.removeItem('siapkerja_pending_topup_ref'); } catch (_) {}
+                        setActiveTopUpTx(null);
+                        setTopUpErrorNotice(null);
                       }}
-                      className={`mt-1 px-3 py-1 font-black text-[10px] rounded-lg shadow-xs transition-all ${
-                        isAdmin 
-                          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer active:scale-95' 
-                          : 'bg-slate-700 text-slate-400 cursor-not-allowed opacity-80'
+                      className={`w-full py-2 text-xs font-semibold text-center transition-colors ${
+                        isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-800'
                       }`}
                     >
-                      {isAdmin ? 'Top Up (Admin)' : 'Coming Soon'}
+                      Pilih Paket atau Metode Lain
                     </button>
                   </div>
-                </div>
-              ))}
-            </div>
+                ) : (
+                  /* PACKAGE & METHOD SELECTION VIEW */
+                  <div className="space-y-4">
+                    {/* Packages */}
+                    <div className="space-y-2">
+                      <span className={`text-[11px] font-bold uppercase tracking-wider block ${
+                        isDark ? 'text-slate-400' : 'text-slate-600'
+                      }`}>
+                        1. Pilih Paket Kredit
+                      </span>
+                      {TOPUP_PACKAGES.map((pkg) => {
+                        const selected = selectedTopUpPackage === pkg.id;
+                        return (
+                          <button
+                            key={pkg.id}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              setSelectedTopUpPackage(pkg.id);
+                              setTopUpErrorNotice(null);
+                            }}
+                            className={`w-full text-left p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
+                              selected
+                                ? isDark
+                                  ? 'border-brand-500 bg-brand-500/10 ring-2 ring-brand-500/20'
+                                  : 'border-brand-600 bg-brand-50/70 ring-2 ring-brand-500/15'
+                                : isDark
+                                ? 'border-slate-800 bg-slate-800/40 hover:bg-slate-800'
+                                : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+                            }`}
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-black">{pkg.amount} Sesi Interview</span>
+                                <span
+                                  className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full ${
+                                    pkg.isPopular
+                                      ? 'bg-amber-400 text-slate-950'
+                                      : isDark
+                                      ? 'bg-slate-700 text-slate-300'
+                                      : 'bg-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {pkg.badge}
+                                </span>
+                              </div>
+                              <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{pkg.desc}</p>
+                            </div>
+                            <span className="text-xs sm:text-sm font-black font-mono text-amber-500 shrink-0">
+                              {pkg.price}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
 
+                    {/* Payment Method Selector */}
+                    <div className="space-y-2">
+                      <span className={`text-[11px] font-bold uppercase tracking-wider block ${
+                        isDark ? 'text-slate-400' : 'text-slate-600'
+                      }`}>
+                        2. Pilih Metode Pembayaran
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {SYPAY_PAYMENT_METHODS.map((m) => {
+                          const active = selectedPaymentMethod === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                setSelectedPaymentMethod(m.id);
+                              }}
+                              title={m.sublabel}
+                              className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                                active
+                                  ? 'bg-brand-600 border-brand-600 text-white shadow-sm'
+                                  : isDark
+                                  ? 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {m.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                        {SYPAY_PAYMENT_METHODS.find((m) => m.id === selectedPaymentMethod)?.sublabel} · Verifikasi otomatis 24 jam.
+                      </p>
+                    </div>
+
+                    {/* Pay Button */}
+                    {(() => {
+                      const activePkg = TOPUP_PACKAGES.find((p) => p.id === selectedTopUpPackage) || TOPUP_PACKAGES[1];
+                      return (
+                        <div className="space-y-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={isCreatingInvoice}
+                            onClick={handleCreateSyPayInvoice}
+                            className="w-full py-3.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+                          >
+                            {isCreatingInvoice ? (
+                              <>
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                                <span>Membuat Tagihan Syahaja Pay...</span>
+                              </>
+                            ) : (
+                              <>
+                                <CreditCard className="w-4 h-4" />
+                                <span>Bayar {activePkg.price} via Syahaja Pay</span>
+                              </>
+                            )}
+                          </button>
+
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleTopUpTokens(activePkg.amount, activePkg.badge)}
+                              className={`w-full py-2 px-3 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                                isDark
+                                  ? 'bg-purple-500/15 hover:bg-purple-500/25 border-purple-500/30 text-purple-300'
+                                  : 'bg-purple-50 hover:bg-purple-100 border-purple-200 text-purple-700'
+                              }`}
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Mode Uji Admin: Tambah +{activePkg.amount} Kredit Instan</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* TAB 2: RIWAYAT TRANSAKSI */}
+            {topUpModalTab === 'history' && (
+              <div className="space-y-2.5">
+                {isLoadingHistory ? (
+                  <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                    <Loader2 className="w-5 h-5 animate-spin text-brand-500" />
+                    <span>Memuat riwayat transaksi...</span>
+                  </div>
+                ) : topUpHistory.length === 0 ? (
+                  <div className={`p-6 rounded-2xl border text-center text-xs ${
+                    isDark ? 'bg-slate-950 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-500'
+                  }`}>
+                    Belum ada riwayat transaksi top-up Syahaja Pay.
+                  </div>
+                ) : (
+                  topUpHistory.map((tx) => {
+                    const isPaid = tx.status === 'PAID';
+                    const isPending = tx.status === 'PENDING';
+                    return (
+                      <div
+                        key={tx.externalRef}
+                        className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
+                          isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-extrabold truncate">{tx.packageName}</span>
+                            <span
+                              className={`font-mono text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                                isPaid
+                                  ? 'bg-emerald-500/15 text-emerald-500'
+                                  : isPending
+                                  ? 'bg-amber-500/15 text-amber-500'
+                                  : 'bg-slate-500/15 text-slate-400'
+                              }`}
+                            >
+                              {tx.status}
+                            </span>
+                          </div>
+                          <div className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                            {tx.paymentMethod} · {tx.createdAt ? new Date(tx.createdAt).toLocaleString('id-ID') : tx.externalRef}
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0 space-y-1">
+                          <div className="font-mono text-xs font-black text-amber-500">
+                            {formatIdr(tx.totalAmount)}
+                          </div>
+                          {isPending && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                setActiveTopUpTx(tx);
+                                setTopUpModalTab('buy');
+                                verifyTopUpStatus(tx.externalRef);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-[10px] font-bold"
+                            >
+                              Lanjutkan Bayar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

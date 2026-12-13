@@ -1041,6 +1041,140 @@ export const syncTopUpInterviewTokens = async (amount: number, userId?: string):
   return topUpUserInterviewTokens(amount, uid);
 };
 
+// ============================================================================
+// SYAHAJA PAY (SYPAY) PAYMENT INTEGRATION HELPERS
+// ============================================================================
+export interface SyPayTransaction {
+  externalRef: string;
+  invoiceId: string | null;
+  userId?: string;
+  packageId: string;
+  packageName: string;
+  tokensAmount: number;
+  amount: number;
+  fee: number;
+  totalAmount: number;
+  paymentMethod: string;
+  paymentProvider?: string | null;
+  paymentUrl?: string | null;
+  snapRedirectUrl?: string | null;
+  vaNumber?: string | null;
+  qrImageDataUrl?: string | null;
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'FAILED' | 'REFUNDED' | string;
+  tokensCredited: boolean;
+  paidAt?: string | null;
+  expiredAt?: string | null;
+  createdAt?: string | null;
+}
+
+/**
+ * Sync live AI Interview token balance from MySQL backend
+ */
+export const syncFetchInterviewTokens = async (userId?: string): Promise<number> => {
+  const user = getActiveSession();
+  const uid = userId || user?.id;
+  if (!uid) return getUserInterviewTokens(userId);
+
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/user/interview-tokens/${encodeURIComponent(uid)}`);
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data.success && typeof data.interviewTokens === 'number') {
+        return applySyncedTokenBalance(data.interviewTokens, uid);
+      }
+    }
+  } catch (_) {}
+
+  return getUserInterviewTokens(uid);
+};
+
+/**
+ * Create a new Syahaja Pay top-up invoice
+ */
+export const createSyPayTopUpInvoice = async (params: {
+  userId: string;
+  packageId: string;
+  paymentMethod: string;
+}): Promise<{ success: boolean; transaction?: SyPayTransaction; message?: string }> => {
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/payment/topup/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success && data.transaction) {
+      return { success: true, transaction: data.transaction as SyPayTransaction };
+    }
+    return {
+      success: false,
+      message: data.message || `Gagal membuat tagihan pembayaran (HTTP ${res.status}).`
+    };
+  } catch (_) {
+    return {
+      success: false,
+      message: 'Tidak dapat terhubung ke server pembayaran. Periksa koneksi internet Anda.'
+    };
+  }
+};
+
+/**
+ * Check Syahaja Pay transaction status & sync credited token balance
+ */
+export const checkSyPayTopUpStatus = async (
+  externalRef: string,
+  userId?: string
+): Promise<{
+  success: boolean;
+  status?: string;
+  tokensCredited?: boolean;
+  interviewTokens?: number;
+  transaction?: SyPayTransaction;
+  message?: string;
+}> => {
+  try {
+    const qs = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+    const res = await universalFetch(`${API_BASE_URL}/payment/status/${encodeURIComponent(externalRef)}${qs}`);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      if (typeof data.interviewTokens === 'number') {
+        applySyncedTokenBalance(data.interviewTokens, userId);
+      }
+      return {
+        success: true,
+        status: data.status,
+        tokensCredited: Boolean(data.tokensCredited),
+        interviewTokens: data.interviewTokens,
+        transaction: data.transaction as SyPayTransaction | undefined
+      };
+    }
+    return {
+      success: false,
+      message: data.message || 'Gagal memeriksa status pembayaran.'
+    };
+  } catch (_) {
+    return {
+      success: false,
+      message: 'Gagal memeriksa status pembayaran (masalah jaringan).'
+    };
+  }
+};
+
+/**
+ * Fetch user's recent Syahaja Pay top-up transaction history
+ */
+export const fetchSyPayTopUpHistory = async (userId: string): Promise<SyPayTransaction[]> => {
+  if (!userId) return [];
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/payment/history/${encodeURIComponent(userId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success && Array.isArray(data.transactions)) {
+      return data.transactions as SyPayTransaction[];
+    }
+  } catch (_) {}
+  return [];
+};
+
 /**
  * Admin Update Candidate Information (School, NPSN, Major, Contacts, Target Role, etc.)
  */

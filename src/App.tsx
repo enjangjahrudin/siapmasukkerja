@@ -72,6 +72,30 @@ export const App: React.FC = () => {
     window.scrollTo(0, 0);
   }, [activeNavTab, activeSubView]);
 
+  // Handle redirect return from Syahaja Pay checkout (?tab=interview&topup_ref=...)
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      const topupRef = params.get('topup_ref');
+
+      if (!tabParam && !topupRef) return;
+
+      if (topupRef) {
+        sessionStorage.setItem('siapkerja_pending_topup_ref', topupRef);
+      }
+
+      const session = getActiveSession();
+      if (session && (tabParam === 'interview' || topupRef)) {
+        setAppScreen('main');
+        setActiveNavTab('interview');
+        setActiveSubView(null);
+      }
+
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch (_) {}
+  }, []);
+
   // Exit Toast state for double-back on root
   const [showExitToast, setShowExitToast] = useState<boolean>(false);
   const exitToastTimerRef = React.useRef<any>(null);
@@ -261,26 +285,20 @@ export const App: React.FC = () => {
       );
     }
 
-    // 2. LANDING / SALES PAGE (Strict Entry Point)
+    // 2. LANDING / SALES PAGE (Full-Width Responsive Entry Point)
     if (appScreen === 'landing') {
       return (
-        <div className={`min-h-[100dvh] flex justify-center transition-colors duration-200 ${
-          isDark ? 'bg-slate-950' : 'bg-slate-50'
-        }`}>
-          <div className={`w-full max-w-4xl min-h-[100dvh] lg:shadow-xl lg:border-x flex flex-col justify-between transition-colors duration-200 ${
-            isDark ? 'bg-slate-900 lg:border-slate-800' : 'bg-slate-50 lg:border-slate-200'
-          }`}>
-            <LandingPage
-              onGoToRegister={() => {
-                sounds.playClick();
-                setAppScreen('register');
-              }}
-              onGoToLogin={() => {
-                sounds.playClick();
-                setAppScreen('login');
-              }}
-            />
-          </div>
+        <div className="w-full min-h-[100dvh]">
+          <LandingPage
+            onGoToRegister={() => {
+              sounds.playClick();
+              setAppScreen('register');
+            }}
+            onGoToLogin={() => {
+              sounds.playClick();
+              setAppScreen('login');
+            }}
+          />
         </div>
       );
     }
