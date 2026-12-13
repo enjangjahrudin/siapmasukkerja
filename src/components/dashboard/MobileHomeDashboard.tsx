@@ -189,7 +189,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                   Buat CV Profesional (HRD-Ready)
                 </strong>
                 <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">
-                  14 Template ATS & Kreatif, AI Writer HRD & lencana skor tes
+                  18 Template ATS & Kreatif, AI Writer HRD & lencana skor tes
                 </p>
               </div>
             </div>

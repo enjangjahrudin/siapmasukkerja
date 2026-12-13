@@ -49,6 +49,7 @@ import {
   createDefaultCvData,
   downloadCvPdfDirect,
   evaluateCvReadiness,
+  generateWhatsAppQrDataUrl,
   printCvVectorPdf,
 } from '../../utils/cv-generator';
 
@@ -273,6 +274,112 @@ const renderTemplateThumb = (id: CvTemplateId, accent: string, compact = false) 
       </div>
     );
   }
+  if (id === 'kreatif_teal_pill') {
+    const thumbAccent = accent;
+    return (
+      <div className={`${baseCls} flex flex-col bg-slate-50`}>
+        <div className="h-1 bg-white shrink-0" />
+        <div className="h-[26%] px-1.5 flex items-center justify-between gap-1 shrink-0" style={{ backgroundColor: thumbAccent }}>
+          <div className="w-3.5 h-4 bg-slate-200 border-2 border-white rounded-[2px] -mt-1 shrink-0" />
+          <div className="flex-1 space-y-0.5">
+            <div className="h-1 w-4/5 bg-white rounded" />
+            <div className="h-0.5 w-1/2 bg-white/75 rounded" />
+          </div>
+          <div className="w-2.5 h-2.5 bg-white rounded-[1px] shrink-0" />
+        </div>
+        <div className="flex-1 flex gap-1 pt-1.5">
+          <div className="w-[42%] bg-white rounded-tr-lg py-1 pr-1 flex flex-col gap-1">
+            <div className="h-1.5 w-4/5 rounded-r-full" style={{ backgroundColor: thumbAccent }} />
+            <div className="h-0.5 w-3/4 bg-slate-300 rounded ml-1" />
+            <div className="h-1.5 w-4/5 rounded-r-full" style={{ backgroundColor: thumbAccent }} />
+            <div className="h-0.5 w-2/3 bg-slate-300 rounded ml-1" />
+          </div>
+          <div className="flex-1 pr-1.5 space-y-1">
+            <div className="h-1 w-full rounded" style={{ backgroundColor: thumbAccent }} />
+            <div className="h-0.5 w-5/6 bg-slate-300 rounded" />
+            <div className="h-0.5 w-4/6 bg-slate-200 rounded" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_blue_curve') {
+    return (
+      <div className={`${baseCls} flex border-2`} style={{ borderColor: accent }}>
+        <div className="w-[38%] h-full bg-[#0b2c3d] relative flex flex-col items-center p-1 gap-1 overflow-hidden">
+          <div className="w-4 h-4 rounded-full border-2 border-white bg-slate-300 shrink-0 mt-1" />
+          <div className="w-full h-2 rounded-sm mt-0.5" style={{ backgroundColor: accent }} />
+          <div className="h-0.5 w-4/5 bg-white/60 rounded" />
+          <div className="h-0.5 w-3/4 bg-white/40 rounded" />
+        </div>
+        <div className="flex-1 p-1 flex flex-col gap-1">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-0.5">
+            <div className="h-1 w-2/3 bg-[#0b2c3d] rounded" />
+            <div className="w-2 h-2 border" style={{ borderColor: accent }} />
+          </div>
+          <div className="border-l border-slate-700 pl-1 space-y-1">
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+            <div className="h-0.5 w-4/5 bg-slate-200 rounded" />
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_pastel_card') {
+    return (
+      <div className={`${baseCls} p-1 flex flex-col gap-1 bg-purple-100`}>
+        <div className="bg-white rounded p-1 flex items-center gap-1 shadow-sm">
+          <div className="w-3.5 h-3.5 rounded-full shrink-0" style={{ backgroundColor: accent }} />
+          <div className="flex-1 space-y-0.5">
+            <div className="h-1 w-3/4 bg-slate-700 rounded" />
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+          </div>
+        </div>
+        <div className="flex-1 bg-white rounded p-1 grid grid-cols-5 gap-1">
+          <div className="col-span-3 border-r border-slate-200 pr-0.5 space-y-1">
+            <div className="h-1.5 w-3/4 rounded-full" style={{ backgroundColor: accent }} />
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+            <div className="h-1.5 w-3/4 rounded-full" style={{ backgroundColor: accent }} />
+          </div>
+          <div className="col-span-2 space-y-1">
+            <div className="h-2 w-full rounded-sm" style={{ backgroundColor: accent }} />
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_amber_frame') {
+    return (
+      <div className={`${baseCls} flex border-2`} style={{ borderColor: accent }}>
+        <div className="w-[36%] h-full bg-[#3b3d40] flex flex-col items-center gap-1 pb-1">
+          <div className="w-5 h-6 rounded-b-full flex items-end justify-center p-0.5" style={{ backgroundColor: accent }}>
+            <div className="w-3.5 h-3.5 rounded-full border border-white bg-slate-300" />
+          </div>
+          <div className="w-full flex items-center mt-0.5">
+            <div className="w-1 h-1.5 bg-white" />
+            <div className="h-1.5 w-3/5 rounded-r-full" style={{ backgroundColor: accent }} />
+          </div>
+          <div className="w-full flex items-center">
+            <div className="w-1 h-1.5 bg-white" />
+            <div className="h-1.5 w-3/5 rounded-r-full" style={{ backgroundColor: accent }} />
+          </div>
+        </div>
+        <div className="flex-1 p-1 flex flex-col gap-1">
+          <div className="flex items-center justify-between border-b border-slate-400 pb-0.5">
+            <div className="h-1 w-2/3 bg-slate-800 rounded" />
+            <div className="w-2 h-2 border" style={{ borderColor: accent }} />
+          </div>
+          <div className="border-l pl-1 space-y-1" style={{ borderColor: accent }}>
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+            <div className="h-0.5 w-4/5 bg-slate-200 rounded" />
+            <div className="h-0.5 w-3/4 bg-slate-300 rounded" />
+          </div>
+        </div>
+      </div>
+    );
+  }
   // ats_industri
   return (
     <div className={`${baseCls} p-1.5 flex flex-col gap-1`}>
@@ -315,6 +422,8 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
   const [newHardSkill, setNewHardSkill] = useState<string>('');
   const [newSoftSkill, setNewSoftSkill] = useState<string>('');
   const [newOrgInput, setNewOrgInput] = useState<string>('');
+  const [newHobbyInput, setNewHobbyInput] = useState<string>('');
+  const [waQrDataUrl, setWaQrDataUrl] = useState<string>('');
 
   // AI Writer states
   const [aiLoadingMode, setAiLoadingMode] = useState<string | null>(null);
@@ -397,10 +506,25 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
     return () => window.clearInterval(timer);
   }, [isPayModalOpen, activePayTx?.externalRef, activePayTx?.status]);
 
+  // Generate offline scannable WhatsApp QR code whenever phone changes
+  useEffect(() => {
+    let active = true;
+    if (cvData.showWaQrCode === false) {
+      setWaQrDataUrl('');
+      return;
+    }
+    generateWhatsAppQrDataUrl(cvData.phone).then((url) => {
+      if (active && url) setWaQrDataUrl(url);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cvData.phone, cvData.showWaQrCode]);
+
   const readiness = useMemo(() => evaluateCvReadiness(cvData, activeUser), [cvData, activeUser]);
   const previewHtml = useMemo(
-    () => buildCvDocumentHtml(cvData, activeUser, { watermark: !isCvPro }),
-    [cvData, activeUser, isCvPro]
+    () => buildCvDocumentHtml(cvData, activeUser, { watermark: !isCvPro, waQrDataUrl }),
+    [cvData, activeUser, isCvPro, waQrDataUrl]
   );
 
   const handleSaveDraft = async () => {
@@ -606,7 +730,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
     }
   };
 
-  const handlePrintVectorPdf = () => {
+  const handlePrintVectorPdf = async () => {
     if (!isCvPro) {
       sounds.playClick();
       setIsPayModalOpen(true);
@@ -616,7 +740,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
       saveUserCvProfile(activeUser.id, cvData).catch(() => {});
     }
     sounds.playClick();
-    printCvVectorPdf(cvData, activeUser);
+    await printCvVectorPdf(cvData, activeUser);
   };
 
   const cardBg = isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200 shadow-sm';
@@ -862,7 +986,11 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                         type="button"
                         onClick={() => {
                           sounds.playClick();
-                          setCvData((prev) => ({ ...prev, templateId: tpl.id }));
+                          setCvData((prev) => ({
+                            ...prev,
+                            templateId: tpl.id,
+                            accentColor: tpl.defaultAccent || prev.accentColor,
+                          }));
                         }}
                         className={`p-3 rounded-xl border text-left transition-all flex items-start gap-3 ${
                           selected
@@ -1035,10 +1163,44 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                     placeholder="58"
                   />
                 </div>
+                <div>
+                  <label className="text-[11px] font-bold block mb-1">Agama (Opsional)</label>
+                  <input
+                    type="text"
+                    value={cvData.religion ?? ''}
+                    onChange={(e) => setCvData((prev) => ({ ...prev, religion: e.target.value }))}
+                    className={inputCls}
+                    placeholder="Islam"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold block mb-1">Status Pernikahan (Opsional)</label>
+                  <input
+                    type="text"
+                    value={cvData.maritalStatus ?? ''}
+                    onChange={(e) => setCvData((prev) => ({ ...prev, maritalStatus: e.target.value }))}
+                    className={inputCls}
+                    placeholder="Belum Menikah"
+                  />
+                </div>
               </div>
 
               {/* Factory & SiapKerja Value-Add Toggles */}
               <div className="space-y-2.5 pt-1">
+                <label className={`p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ${
+                  isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+                }`}>
+                  <div>
+                    <div className="text-xs font-bold">Tampilkan QR Code WhatsApp Otomatis</div>
+                    <div className="text-[11px] text-slate-400">Menampilkan kode QR scan WA di sudut kanan atas pada template Kreatif ber-QR.</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={cvData.showWaQrCode !== false}
+                    onChange={(e) => setCvData((prev) => ({ ...prev, showWaQrCode: e.target.checked }))}
+                    className="w-4 h-4 accent-brand-600"
+                  />
+                </label>
                 <label className={`p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer ${
                   isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
                 }`}>
@@ -1604,6 +1766,68 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                     </button>
                   </div>
                 </div>
+
+                {/* Hobbies / Interests */}
+                <div className="space-y-2 pt-2">
+                  <span className="text-[11px] font-bold text-slate-400">Hobi / Minat (Tampil di Template Kreatif)</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(cvData.hobbies ?? []).map((hb, idx) => (
+                      <span
+                        key={`${hb}-${idx}`}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${
+                          isDark ? 'bg-slate-950 border-slate-700 text-slate-200' : 'bg-slate-100 border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        <span>{hb}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCvData((prev) => ({
+                              ...prev,
+                              hobbies: (prev.hobbies ?? []).filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="text-slate-400 hover:text-rose-500"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newHobbyInput}
+                      onChange={(e) => setNewHobbyInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && newHobbyInput.trim()) {
+                          e.preventDefault();
+                          setCvData((prev) => ({
+                            ...prev,
+                            hobbies: [...(prev.hobbies ?? []), newHobbyInput.trim()],
+                          }));
+                          setNewHobbyInput('');
+                        }
+                      }}
+                      className={inputCls}
+                      placeholder="Contoh: Fotografi, Futsal, Desain Grafis"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newHobbyInput.trim()) return;
+                        setCvData((prev) => ({
+                          ...prev,
+                          hobbies: [...(prev.hobbies ?? []), newHobbyInput.trim()],
+                        }));
+                        setNewHobbyInput('');
+                      }}
+                      className="px-3 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold shrink-0"
+                    >
+                      Tambah
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -1797,7 +2021,11 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                     type="button"
                     onClick={() => {
                       sounds.playClick();
-                      setCvData((prev) => ({ ...prev, templateId: tpl.id }));
+                      setCvData((prev) => ({
+                        ...prev,
+                        templateId: tpl.id,
+                        accentColor: tpl.defaultAccent || prev.accentColor,
+                      }));
                     }}
                     className={`shrink-0 p-2 rounded-xl border flex flex-col items-center gap-1.5 w-[92px] transition-all ${
                       selected
@@ -1853,7 +2081,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                   Aktifkan CV Builder Pro — Sekali Bayar Rp 15.000
                 </div>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Hapus watermark, buka 14 template HRD & Kreatif, AI Writer otomatis & bebas edit/unduh PDF selamanya.
+                  Hapus watermark, buka 18 template HRD & Kreatif, AI Writer otomatis & bebas edit/unduh PDF selamanya.
                 </p>
               </div>
               <button
@@ -2073,7 +2301,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                     </li>
                     <li className="flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                      <span>14 Template CV (7 Kreatif + ATS/Modern/BUMN) & Lencana Skor Tes</span>
+                      <span>18 Template CV (11 Kreatif + ATS/Modern/BUMN) & Lencana Skor Tes</span>
                     </li>
                   </ul>
                 </div>

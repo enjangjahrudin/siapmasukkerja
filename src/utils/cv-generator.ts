@@ -1,4 +1,5 @@
 import html2pdf from 'html2pdf.js';
+import QRCode from 'qrcode';
 import { RegisteredUser } from './auth-storage';
 import { calculateCompositeScore, calculateOverallStatus } from './pdf-report-generator';
 import { TargetRole } from '../types';
@@ -17,7 +18,11 @@ export type CvTemplateId =
   | 'kreatif_magazine'
   | 'kreatif_ribbon'
   | 'kreatif_duotone'
-  | 'kreatif_minimal_pop';
+  | 'kreatif_minimal_pop'
+  | 'kreatif_teal_pill'
+  | 'kreatif_blue_curve'
+  | 'kreatif_pastel_card'
+  | 'kreatif_amber_frame';
 
 export interface CvTemplateMeta {
   id: CvTemplateId;
@@ -25,9 +30,42 @@ export interface CvTemplateMeta {
   category: 'ats' | 'modern' | 'kreatif' | 'formal';
   tag: string;
   desc: string;
+  defaultAccent?: string;
 }
 
 export const CV_TEMPLATE_CATALOG: CvTemplateMeta[] = [
+  {
+    id: 'kreatif_teal_pill',
+    name: 'Toska Pilar & QR',
+    category: 'kreatif',
+    tag: 'Baru · Ref Populer',
+    desc: 'Banner atas warna solid dengan foto berbingkai, QR WhatsApp & label kapsul kiri.',
+    defaultAccent: '#008b8b',
+  },
+  {
+    id: 'kreatif_blue_curve',
+    name: 'Biru Kurva & Timeline',
+    category: 'kreatif',
+    tag: 'Baru · Ref Favorit',
+    desc: 'Bingkai luar tegas, sidebar navy lengkung modern, biodata pil & ikon alur kerja.',
+    defaultAccent: '#1677ff',
+  },
+  {
+    id: 'kreatif_pastel_card',
+    name: 'Pastel Kartu & Pill',
+    category: 'kreatif',
+    tag: 'Baru · Ref Elegan',
+    desc: 'Latar pastel lembut membungkus 2 kartu putih bulat, pil tahun & ikon hobi.',
+    defaultAccent: '#d95b96',
+  },
+  {
+    id: 'kreatif_amber_frame',
+    name: 'Bingkai Emas & Pita',
+    category: 'kreatif',
+    tag: 'Baru · Ref Profesional',
+    desc: 'Bingkai luar berwarna hangat dengan sidebar gelap, pita foto bulat & alur ikon.',
+    defaultAccent: '#f59e0b',
+  },
   {
     id: 'ats_industri',
     name: 'ATS Pabrik',
@@ -130,6 +168,10 @@ export const CV_TEMPLATE_CATALOG: CvTemplateMeta[] = [
 
 export const CV_ACCENT_COLORS = [
   { hex: '#0270c7', name: 'Biru Industri' },
+  { hex: '#008b8b', name: 'Toska Pilar' },
+  { hex: '#1677ff', name: 'Biru Kurva' },
+  { hex: '#d95b96', name: 'Pink Pastel' },
+  { hex: '#f59e0b', name: 'Amber Emas' },
   { hex: '#047857', name: 'Hijau Emerald' },
   { hex: '#7c3aed', name: 'Ungu Kreatif' },
   { hex: '#0d9488', name: 'Toska Modern' },
@@ -175,6 +217,10 @@ export interface CvProfileData {
   gender: 'Laki-laki' | 'Perempuan';
   heightCm: string;
   weightKg: string;
+  religion?: string;
+  maritalStatus?: string;
+  hobbies?: string[];
+  showWaQrCode?: boolean;
   photoUrl: string;
   linkedinOrPortfolio: string;
   showPhysicalSpecs: boolean;
@@ -237,6 +283,10 @@ export function createDefaultCvData(user: RegisteredUser | null): CvProfileData 
     gender: user?.gender || 'Laki-laki',
     heightCm: user?.height ? String(user.height) : '',
     weightKg: user?.weight ? String(user.weight) : '',
+    religion: 'Islam',
+    maritalStatus: 'Belum Menikah',
+    hobbies: ['Olahraga', 'Membaca', 'Fotografi'],
+    showWaQrCode: true,
     photoUrl: user?.avatarUrl || '',
     linkedinOrPortfolio: '',
     showPhysicalSpecs: true,
@@ -493,12 +543,152 @@ function getWatermarkCssAndOverlay(enabled: boolean): { css: string; html: strin
   };
 }
 
+export function normalizeWaPhone(phone: string): string {
+  const digits = (phone || '').replace(/\D+/g, '');
+  if (!digits || digits.length < 8) return '6281234567890';
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('62')) return digits;
+  if (digits.startsWith('8')) return `62${digits}`;
+  return digits;
+}
+
+export async function generateWhatsAppQrDataUrl(phone: string): Promise<string> {
+  try {
+    const waDigits = normalizeWaPhone(phone);
+    return await QRCode.toDataURL(`https://wa.me/${waDigits}`, {
+      width: 180,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#0f172a', light: '#ffffff' },
+    });
+  } catch {
+    return '';
+  }
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(2, 112, 199, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+type CvIconName =
+  | 'phone'
+  | 'mail'
+  | 'pin'
+  | 'user'
+  | 'briefcase'
+  | 'cap'
+  | 'award'
+  | 'star'
+  | 'heart'
+  | 'globe'
+  | 'wrench'
+  | 'camera';
+
+function renderCvIcon(name: CvIconName, color = '#ffffff', size = 12): string {
+  const common = `width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;"`;
+  switch (name) {
+    case 'phone':
+      return `<svg ${common}><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>`;
+    case 'mail':
+      return `<svg ${common}><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>`;
+    case 'pin':
+      return `<svg ${common}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>`;
+    case 'user':
+      return `<svg ${common}><circle cx="12" cy="8" r="4.5"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>`;
+    case 'briefcase':
+      return `<svg ${common}><rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>`;
+    case 'cap':
+      return `<svg ${common}><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 2 2.7 3 6 3s6-1 6-3v-5"/></svg>`;
+    case 'award':
+      return `<svg ${common}><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>`;
+    case 'star':
+      return `<svg ${common}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
+    case 'heart':
+      return `<svg ${common}><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`;
+    case 'globe':
+      return `<svg ${common}><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
+    case 'wrench':
+      return `<svg ${common}><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>`;
+    case 'camera':
+      return `<svg ${common}><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>`;
+  }
+}
+
+function renderWaQrBox(
+  cv: CvProfileData,
+  waQrDataUrl: string | undefined,
+  borderColor: string,
+  sizePx = 68
+): string {
+  if (cv.showWaQrCode === false) return '';
+  const waBadgeSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="${borderColor}"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.5 14.1c-.2.6-1.3 1.1-1.8 1.2-.5.1-1.1.1-1.8-.1-.5-.2-1.1-.4-1.9-.7-3.3-1.4-5.4-4.8-5.6-5-.2-.2-1.3-1.8-1.3-3.4s.8-2.4 1.1-2.7c.3-.3.6-.4.9-.4h.6c.2 0 .5-.1.7.5.3.7.9 2.3 1 2.4.1.2.1.4 0 .6-.1.2-.2.4-.4.6-.2.2-.3.4-.5.6-.2.2-.3.4-.1.7.2.4.9 1.5 2 2.4 1.4 1.2 2.5 1.6 2.9 1.8.3.1.6.1.8-.1.2-.3.9-1.1 1.1-1.4.2-.4.5-.3.8-.2.4.1 2.2 1 2.6 1.2.4.2.6.3.7.5.1.1.1.7-.1 1.3z"/></svg>`;
+
+  if (waQrDataUrl) {
+    return `
+      <div style="width:${sizePx}px;height:${sizePx}px;background:#ffffff;border:2.5px solid ${borderColor};border-radius:6px;padding:3px;position:relative;flex-shrink:0;box-sizing:border-box;">
+        <img src="${waQrDataUrl}" alt="QR WhatsApp" style="width:100%;height:100%;display:block;object-fit:contain;" />
+        <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;">
+          <div style="background:#ffffff;border-radius:999px;padding:1.5px;display:flex;align-items:center;justify-content:center;">${waBadgeSvg}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  // Offline / immediate SVG fallback before async dataURL arrives
+  return `
+    <div style="width:${sizePx}px;height:${sizePx}px;background:#ffffff;border:2.5px solid ${borderColor};border-radius:6px;padding:4px;position:relative;flex-shrink:0;box-sizing:border-box;display:flex;align-items:center;justify-content:center;">
+      <svg viewBox="0 0 36 36" style="width:100%;height:100%;display:block;">
+        <rect x="2" y="2" width="10" height="10" fill="none" stroke="#0f172a" stroke-width="2"/>
+        <rect x="5" y="5" width="4" height="4" fill="#0f172a"/>
+        <rect x="24" y="2" width="10" height="10" fill="none" stroke="#0f172a" stroke-width="2"/>
+        <rect x="27" y="5" width="4" height="4" fill="#0f172a"/>
+        <rect x="2" y="24" width="10" height="10" fill="none" stroke="#0f172a" stroke-width="2"/>
+        <rect x="5" y="27" width="4" height="4" fill="#0f172a"/>
+        <rect x="15" y="3" width="3" height="3" fill="#0f172a"/><rect x="20" y="6" width="2" height="4" fill="#0f172a"/>
+        <rect x="3" y="15" width="4" height="3" fill="#0f172a"/><rect x="26" y="15" width="5" height="3" fill="#0f172a"/>
+        <rect x="16" y="25" width="4" height="4" fill="#0f172a"/><rect x="23" y="22" width="3" height="3" fill="#0f172a"/>
+        <rect x="28" y="28" width="5" height="5" fill="#0f172a"/>
+      </svg>
+      <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;">
+        <div style="background:#ffffff;border-radius:999px;padding:1.5px;display:flex;align-items:center;justify-content:center;">${waBadgeSvg}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderCompactBiodataLines(cv: CvProfileData): string[] {
+  if (!cv.showPhysicalSpecs) return [];
+  const line1 = [cv.birthPlaceDate?.trim(), cv.religion?.trim()].filter(Boolean).join('  |  ');
+  const tb = cv.heightCm?.trim() ? `${cv.heightCm.trim()} cm` : '';
+  const bb = cv.weightKg?.trim() ? `${cv.weightKg.trim()} kg` : '';
+  const line2 = [cv.maritalStatus?.trim() || cv.gender, tb, bb].filter(Boolean).join('  |  ');
+  return [line1, line2].filter(Boolean);
+}
+
+function splitLanguageRow(raw: string): { lang: string; level: string } {
+  const pipeIdx = raw.indexOf('|');
+  if (pipeIdx !== -1) {
+    return { lang: raw.slice(0, pipeIdx).trim(), level: raw.slice(pipeIdx + 1).trim() };
+  }
+  const parenMatch = raw.match(/^(.+?)\s*\((.+?)\)\s*$/);
+  if (parenMatch) {
+    return { lang: parenMatch[1].trim(), level: parenMatch[2].trim() };
+  }
+  return { lang: raw.trim(), level: 'Aktif' };
+}
+
 export function buildCvDocumentHtml(
   cv: CvProfileData,
   user: RegisteredUser | null,
-  options?: { watermark?: boolean }
+  options?: { watermark?: boolean; waQrDataUrl?: string }
 ): string {
   const watermark = Boolean(options?.watermark);
+  const waQrDataUrl = options?.waQrDataUrl;
   const wm = getWatermarkCssAndOverlay(watermark);
   const accent = /^#[0-9A-Fa-f]{6}$/.test(cv.accentColor || '') ? cv.accentColor : '#0270c7';
   const physicalLine = renderPhysicalSpecsLine(cv);
@@ -511,6 +701,7 @@ export function buildCvDocumentHtml(
   const validLangs = cv.languages.filter((l) => l.trim());
   const validHard = cv.hardSkills.filter((s) => s.trim());
   const validSoft = cv.softSkills.filter((s) => s.trim());
+  const validHobbies = (cv.hobbies ?? []).filter((h) => h.trim());
 
   const commonHead = `
     <meta charset="UTF-8" />
@@ -2147,7 +2338,8 @@ ${commonHead}
   // --------------------------------------------------------------------------
   // TEMPLATE 14: MINIMALIS POP (CENTERED PHOTO + CONTACT PILLS)
   // --------------------------------------------------------------------------
-  return `<!doctype html>
+  if (cv.templateId === 'kreatif_minimal_pop') {
+    return `<!doctype html>
 <html lang="id">
 <head>
 ${commonHead}
@@ -2239,13 +2431,884 @@ ${commonHead}
   ${verificationHtml}
 </body>
 </html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 15 (REF 1): TOSKA PILAR & QR (TEAL BANNER + FRAMED PHOTO + LEFT PILLS)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_teal_pill') {
+    const softTint = hexToRgba(accent, 0.085);
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: ${softTint};
+    font-size: 9.5pt;
+    line-height: 1.44;
+    width: 794px;
+    min-height: 1122px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .top-white-strip { height: 22px; background: #ffffff; width: 100%; }
+  .banner {
+    background: ${accent};
+    color: #ffffff;
+    padding: 18px 28px 18px 158px;
+    min-height: 108px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    position: relative;
+  }
+  .photo-frame {
+    position: absolute;
+    left: 26px;
+    top: -12px;
+    width: 108px;
+    height: 128px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 4px solid #ffffff;
+    background: #e2e8f0;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.22);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28pt;
+    font-weight: 800;
+    color: ${accent};
+  }
+  .photo-frame img { width: 100%; height: 100%; object-fit: cover; }
+  .banner-name { font-size: 20pt; font-weight: 800; letter-spacing: 0.5px; text-transform: uppercase; line-height: 1.12; }
+  .banner-role { font-size: 11.2pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.9px; margin-top: 4px; opacity: 0.95; }
+  .desc-band { padding: 18px 28px 14px; background: ${softTint}; }
+  .line-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 7px; }
+  .line-heading span { font-size: 10.6pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; white-space: nowrap; }
+  .line-heading .rule { flex: 1; height: 2px; background: ${accent}; }
+  .body-split { display: grid; grid-template-columns: 282px 1fr; align-items: stretch; min-height: 825px; }
+  .left-panel {
+    background: #ffffff;
+    border-top-right-radius: 30px;
+    padding: 18px 20px 22px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    box-shadow: 2px 0 12px rgba(15, 23, 42, 0.04);
+  }
+  .pill-head {
+    display: inline-block;
+    background: ${accent};
+    color: #ffffff;
+    font-size: 10pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    padding: 5px 24px 5px 28px;
+    border-radius: 0 99px 99px 0;
+    min-width: 175px;
+    margin-bottom: 8px;
+  }
+  .left-list { padding-left: 28px; padding-right: 10px; }
+  .contact-row { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 7px; font-size: 8.8pt; color: #1e293b; word-break: break-word; }
+  .c-ico { width: 20px; height: 20px; border-radius: 99px; background: ${accent}; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
+  .left-bullet { font-size: 8.9pt; color: #1e293b; margin-bottom: 4px; font-weight: 500; }
+  .right-panel { padding: 14px 28px 24px 24px; display: flex; flex-direction: column; gap: 14px; }
+  .r-item { margin-bottom: 8px; }
+  .r-title { font-size: 9.8pt; font-weight: 800; color: #0f172a; }
+  .r-sub { font-size: 9.2pt; font-weight: 700; color: #1e293b; margin-top: 1px; }
+  .r-desc { font-size: 8.9pt; color: #334155; margin-top: 3px; text-align: justify; }
+  .r-bullets { margin-top: 3px; padding-left: 15px; }
+  .r-bullets li { font-size: 8.9pt; color: #334155; margin-bottom: 2px; }
+  .sk-badge-box { border: 1.5px solid ${hexToRgba(accent, 0.35)}; background: #ffffff; border-radius: 10px; padding: 9px 11px; margin-top: auto; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 7.8pt; font-weight: 800; color: #0f172a; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 7px; border-radius: 99px; font-size: 7.2pt; }
+  .sk-badge-sub { font-size: 8.3pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .sk-metric { background: ${softTint}; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px 7px; }
+  .sk-m-label { font-size: 7.1pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 8.8pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <div class="top-white-strip"></div>
+  <header class="banner">
+    <div class="photo-frame">
+      ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+    </div>
+    <div style="flex:1;min-width:0;">
+      <div class="banner-name">${escapeHtml(cv.fullName)}</div>
+      <div class="banner-role">${escapeHtml(cv.targetPosition)}</div>
+    </div>
+    ${renderWaQrBox(cv, waQrDataUrl, '#ffffff', 72)}
+  </header>
+
+  ${cv.summary.trim() ? `
+  <section class="desc-band">
+    <div class="line-heading"><span>Deskripsi Diri</span><div class="rule"></div></div>
+    <p style="font-size:9.3pt;color:#1e293b;text-align:justify;">${escapeHtml(cv.summary)}</p>
+  </section>` : '<div style="height:10px;"></div>'}
+
+  <div class="body-split">
+    <aside class="left-panel">
+      <div>
+        <div class="pill-head">Kontak</div>
+        <div class="left-list">
+          ${cv.phone ? `<div class="contact-row"><span class="c-ico">${renderCvIcon('phone', '#ffffff', 11)}</span><span>${escapeHtml(cv.phone)}</span></div>` : ''}
+          ${cv.email ? `<div class="contact-row"><span class="c-ico">${renderCvIcon('mail', '#ffffff', 11)}</span><span>${escapeHtml(cv.email)}</span></div>` : ''}
+          ${cv.address ? `<div class="contact-row"><span class="c-ico">${renderCvIcon('pin', '#ffffff', 11)}</span><span>${escapeHtml(cv.address)}</span></div>` : ''}
+          ${physicalLine ? `<div class="contact-row" style="font-size:8.2pt;color:#475569;margin-top:4px;">${physicalLine}</div>` : ''}
+        </div>
+      </div>
+
+      ${validHard.length > 0 ? `
+      <div>
+        <div class="pill-head">Keahlian</div>
+        <div class="left-list">
+          ${validHard.map((s) => `<div class="left-bullet">${escapeHtml(s)}</div>`).join('')}
+        </div>
+      </div>` : ''}
+
+      ${validSoft.length > 0 ? `
+      <div>
+        <div class="pill-head">Karakter Kerja</div>
+        <div class="left-list">
+          ${validSoft.map((s) => `<div class="left-bullet">${escapeHtml(s)}</div>`).join('')}
+        </div>
+      </div>` : ''}
+
+      ${validLangs.length > 0 ? `
+      <div>
+        <div class="pill-head">Bahasa</div>
+        <div class="left-list">
+          ${validLangs.map((l) => `<div class="left-bullet">${escapeHtml(l)}</div>`).join('')}
+        </div>
+      </div>` : ''}
+
+      ${validHobbies.length > 0 ? `
+      <div>
+        <div class="pill-head">Hobi</div>
+        <div class="left-list">
+          ${validHobbies.map((h) => `<div class="left-bullet">${escapeHtml(h)}</div>`).join('')}
+        </div>
+      </div>` : ''}
+    </aside>
+
+    <main class="right-panel">
+      ${validExperiences.length > 0 ? `
+      <section>
+        <div class="line-heading"><span>Pengalaman</span><div class="rule"></div></div>
+        ${validExperiences.map((exp) => `
+          <div class="r-item">
+            <div class="r-title">${escapeHtml(exp.period)}</div>
+            <div class="r-sub">${escapeHtml(exp.company)} — ${escapeHtml(exp.role)}</div>
+            ${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="r-bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
+          </div>
+        `).join('')}
+      </section>` : ''}
+
+      ${validEducations.length > 0 ? `
+      <section>
+        <div class="line-heading"><span>Pendidikan</span><div class="rule"></div></div>
+        ${validEducations.map((edu) => `
+          <div class="r-item">
+            <div class="r-title">${escapeHtml(edu.schoolName)} | ${escapeHtml(edu.graduationYear)}</div>
+            <div class="r-sub">${escapeHtml(edu.major)}</div>
+            ${edu.gpaOrRank ? `<div class="r-desc">${escapeHtml(edu.gpaOrRank)}</div>` : ''}
+          </div>
+        `).join('')}
+      </section>` : ''}
+
+      ${validCerts.length > 0 ? `
+      <section>
+        <div class="line-heading"><span>Sertifikasi & Prestasi</span><div class="rule"></div></div>
+        ${validCerts.map((c) => `
+          <div class="r-item">
+            <div class="r-title">${escapeHtml(c.title)} (${escapeHtml(c.year)})</div>
+            <div class="r-desc">${escapeHtml(c.issuer)}</div>
+          </div>
+        `).join('')}
+      </section>` : ''}
+
+      ${validOrgs.length > 0 ? `
+      <section>
+        <div class="line-heading"><span>Organisasi</span><div class="rule"></div></div>
+        ${validOrgs.map((o) => `<div class="left-bullet" style="padding:0;">• ${escapeHtml(o)}</div>`).join('')}
+      </section>` : ''}
+
+      ${verificationHtml}
+    </main>
+  </div>
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 16 (REF 2): BIRU KURVA & TIMELINE (BLUE BORDER + NAVY SIDEBAR + SVG ARC)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_blue_curve') {
+    const bioLines = renderCompactBiodataLines(cv);
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 9.4pt;
+    line-height: 1.44;
+    width: 794px;
+    min-height: 1122px;
+    margin: 0 auto;
+    border: 10px solid ${accent};
+    position: relative;
+  }
+  .layout { display: grid; grid-template-columns: 274px 1fr; min-height: 1102px; }
+  .sidebar { background: #0b2c3d; color: #ffffff; position: relative; padding-bottom: 22px; overflow: hidden; }
+  .arc-top { position: relative; height: 224px; display: flex; align-items: center; justify-content: center; }
+  .arc-svg { position: absolute; top: 0; left: 0; width: 274px; height: 224px; display: block; pointer-events: none; }
+  .avatar-circle {
+    position: relative;
+    z-index: 2;
+    width: 144px;
+    height: 144px;
+    border-radius: 999px;
+    overflow: hidden;
+    border: 5px solid #ffffff;
+    background: #e2e8f0;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.3);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 34pt;
+    font-weight: 800;
+    color: #0b2c3d;
+  }
+  .avatar-circle img { width: 100%; height: 100%; object-fit: cover; }
+  .sb-body { padding: 4px 20px 10px; display: flex; flex-direction: column; gap: 14px; }
+  .sb-sec-head { display: flex; align-items: center; gap: 9px; margin-bottom: 8px; }
+  .sb-ico { width: 22px; height: 22px; border-radius: 999px; background: ${accent}; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .sb-sec-title { font-size: 10.4pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #ffffff; }
+  .sb-rail { margin-left: 10px; padding-left: 16px; border-left: 1.5px solid rgba(255,255,255,0.28); display: flex; flex-direction: column; gap: 6px; }
+  .sb-rail-row { position: relative; font-size: 8.6pt; color: #e2e8f0; word-break: break-word; }
+  .sb-rail-dot { position: absolute; left: -21px; top: 4px; width: 9px; height: 9px; border-radius: 99px; background: ${accent}; border: 1.5px solid #0b2c3d; }
+  .bio-pill-box { background: ${accent}; color: #ffffff; border-radius: 14px; padding: 10px 12px; text-align: center; font-size: 8.2pt; font-weight: 600; line-height: 1.5; }
+  .lang-grid { padding-left: 12px; display: flex; flex-direction: column; gap: 4px; font-size: 8.8pt; color: #e2e8f0; }
+  .lang-row { display: grid; grid-template-columns: 95px 14px 1fr; align-items: center; }
+  .main { padding: 22px 26px; display: flex; flex-direction: column; gap: 14px; background: #ffffff; }
+  .main-head { display: flex; justify-content: space-between; align-items: center; gap: 14px; border-bottom: 4px solid #0b2c3d; padding-bottom: 12px; }
+  .main-name { font-size: 20pt; font-weight: 800; color: #0b2c3d; text-transform: uppercase; line-height: 1.1; }
+  .main-role { font-size: 10.6pt; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.6px; margin-top: 3px; }
+  .timeline-wrap { margin-left: 12px; border-left: 2px solid #0b2c3d; padding-left: 24px; display: flex; flex-direction: column; gap: 13px; }
+  .tl-sec { position: relative; }
+  .tl-sec-head { position: relative; display: flex; align-items: center; margin-bottom: 7px; }
+  .tl-ico { position: absolute; left: -37px; top: -2px; width: 25px; height: 25px; border-radius: 999px; background: ${accent}; display: flex; align-items: center; justify-content: center; border: 2px solid #ffffff; }
+  .tl-sec-title { font-size: 10.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; }
+  .tl-item { position: relative; margin-bottom: 9px; }
+  .tl-dot { position: absolute; left: -29.5px; top: 4px; width: 9px; height: 9px; border-radius: 999px; background: ${accent}; }
+  .tl-item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .tl-item-title { font-weight: 800; font-size: 9.6pt; text-transform: uppercase; color: #0f172a; }
+  .tl-item-period { font-weight: 800; font-size: 8.8pt; color: #0f172a; white-space: nowrap; }
+  .tl-item-sub { font-weight: 700; font-size: 9.1pt; color: #334155; }
+  .tl-bullets { margin-top: 3px; padding-left: 14px; }
+  .tl-bullets li { font-size: 8.8pt; color: #334155; margin-bottom: 1.5px; }
+  .sk-badge-box { border: 1.5px solid #cbd5e1; background: #f8fafc; border-radius: 10px; padding: 9px 11px; margin-top: auto; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 7.8pt; font-weight: 800; color: #0b2c3d; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 7px; border-radius: 99px; font-size: 7.2pt; }
+  .sk-badge-sub { font-size: 8.3pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px 7px; }
+  .sk-m-label { font-size: 7.1pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 8.8pt; color: #0b2c3d; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="arc-top">
+        <svg class="arc-svg" viewBox="0 0 274 224" preserveAspectRatio="none">
+          <path d="M0,0 L125,0 C195,42 225,135 162,186 C112,226 35,208 0,148 Z" fill="${accent}" />
+        </svg>
+        <div class="avatar-circle">
+          ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+        </div>
+      </div>
+
+      <div class="sb-body">
+        <div>
+          <div class="sb-sec-head"><span class="sb-ico">${renderCvIcon('user', '#ffffff', 12)}</span><span class="sb-sec-title">Kontak</span></div>
+          <div class="sb-rail">
+            ${cv.phone ? `<div class="sb-rail-row"><span class="sb-rail-dot"></span>${escapeHtml(cv.phone)}</div>` : ''}
+            ${cv.email ? `<div class="sb-rail-row"><span class="sb-rail-dot"></span>${escapeHtml(cv.email)}</div>` : ''}
+            ${cv.address ? `<div class="sb-rail-row"><span class="sb-rail-dot"></span>${escapeHtml(cv.address)}</div>` : ''}
+          </div>
+        </div>
+
+        ${bioLines.length > 0 ? `
+        <div class="bio-pill-box">
+          ${bioLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}
+        </div>` : ''}
+
+        ${[...validHard, ...validSoft].length > 0 ? `
+        <div>
+          <div class="sb-sec-head"><span class="sb-ico">${renderCvIcon('wrench', '#ffffff', 12)}</span><span class="sb-sec-title">Keahlian</span></div>
+          <div class="sb-rail">
+            ${[...validHard, ...validSoft].slice(0, 7).map((s) => `<div class="sb-rail-row"><span class="sb-rail-dot"></span>${escapeHtml(s)}</div>`).join('')}
+          </div>
+        </div>` : ''}
+
+        ${validLangs.length > 0 ? `
+        <div>
+          <div class="sb-sec-head"><span class="sb-ico">${renderCvIcon('globe', '#ffffff', 12)}</span><span class="sb-sec-title">Bahasa</span></div>
+          <div class="lang-grid">
+            ${validLangs.map((l) => {
+              const p = splitLanguageRow(l);
+              return `<div class="lang-row"><span>${escapeHtml(p.lang)}</span><span>|</span><span>${escapeHtml(p.level)}</span></div>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+
+        ${validHobbies.length > 0 ? `
+        <div>
+          <div class="sb-sec-head"><span class="sb-ico">${renderCvIcon('heart', '#ffffff', 12)}</span><span class="sb-sec-title">Hobi</span></div>
+          <div class="sb-rail">
+            ${validHobbies.map((h) => `<div class="sb-rail-row"><span class="sb-rail-dot"></span>${escapeHtml(h)}</div>`).join('')}
+          </div>
+        </div>` : ''}
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="main-head">
+        <div style="flex:1;min-width:0;">
+          <div class="main-name">${escapeHtml(cv.fullName)}</div>
+          <div class="main-role">${escapeHtml(cv.targetPosition)}</div>
+        </div>
+        ${renderWaQrBox(cv, waQrDataUrl, accent, 68)}
+      </header>
+
+      <div class="timeline-wrap">
+        ${cv.summary.trim() ? `
+        <section class="tl-sec">
+          <div class="tl-sec-head"><span class="tl-ico">${renderCvIcon('user', '#ffffff', 12)}</span><span class="tl-sec-title">Tentang Saya</span></div>
+          <p style="font-size:9.1pt;color:#334155;text-align:justify;">${escapeHtml(cv.summary)}</p>
+        </section>` : ''}
+
+        ${validExperiences.length > 0 ? `
+        <section class="tl-sec">
+          <div class="tl-sec-head"><span class="tl-ico">${renderCvIcon('briefcase', '#ffffff', 12)}</span><span class="tl-sec-title">Pengalaman</span></div>
+          ${validExperiences.map((exp) => `
+            <div class="tl-item">
+              <span class="tl-dot"></span>
+              <div class="tl-item-head">
+                <span class="tl-item-title">${escapeHtml(exp.role)}</span>
+                <span class="tl-item-period">${escapeHtml(exp.period)}</span>
+              </div>
+              <div class="tl-item-sub">${escapeHtml(exp.company)}</div>
+              ${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="tl-bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
+            </div>
+          `).join('')}
+        </section>` : ''}
+
+        ${validEducations.length > 0 ? `
+        <section class="tl-sec">
+          <div class="tl-sec-head"><span class="tl-ico">${renderCvIcon('cap', '#ffffff', 12)}</span><span class="tl-sec-title">Pendidikan</span></div>
+          ${validEducations.map((edu) => `
+            <div class="tl-item">
+              <span class="tl-dot"></span>
+              <div class="tl-item-head">
+                <span class="tl-item-title">${escapeHtml(edu.schoolName)}</span>
+                <span class="tl-item-period">${escapeHtml(edu.graduationYear)}</span>
+              </div>
+              <div style="font-size:8.9pt;color:#334155;">${escapeHtml(edu.major)}${edu.gpaOrRank ? ` — ${escapeHtml(edu.gpaOrRank)}` : ''}</div>
+            </div>
+          `).join('')}
+        </section>` : ''}
+
+        ${validCerts.length > 0 ? `
+        <section class="tl-sec">
+          <div class="tl-sec-head"><span class="tl-ico">${renderCvIcon('award', '#ffffff', 12)}</span><span class="tl-sec-title">Pelatihan & Sertifikasi</span></div>
+          ${validCerts.map((c) => `
+            <div class="tl-item" style="margin-bottom:4px;">
+              <span class="tl-dot"></span>
+              <div style="font-size:8.9pt;color:#1e293b;font-weight:600;">${escapeHtml(c.title)} (${escapeHtml(c.issuer)}, ${escapeHtml(c.year)})</div>
+            </div>
+          `).join('')}
+        </section>` : ''}
+      </div>
+
+      ${verificationHtml}
+    </main>
+  </div>
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 17 (REF 3): PASTEL KARTU & PILL (SOFT CARD BACKDROP + PERIOD PILLS)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_pastel_card') {
+    const bioLines = renderCompactBiodataLines(cv);
+    const hobbyIcons: CvIconName[] = ['star', 'heart', 'camera', 'globe', 'award'];
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #334155;
+    background: #ffffff;
+    font-size: 9.3pt;
+    line-height: 1.44;
+    width: 794px;
+    min-height: 1122px;
+    margin: 0 auto;
+    position: relative;
+  }
+  .top-backdrop {
+    background: linear-gradient(135deg, ${hexToRgba(accent, 0.28)} 0%, #dcd4f0 100%);
+    padding: 20px 24px 16px;
+    border-bottom: 1px solid ${hexToRgba(accent, 0.25)};
+  }
+  .hero-card {
+    background: #ffffff;
+    border-radius: 18px;
+    padding: 18px 22px;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+    display: flex;
+    align-items: center;
+    gap: 22px;
+  }
+  .hero-avatar {
+    width: 136px;
+    height: 136px;
+    border-radius: 999px;
+    background: ${accent};
+    padding: 5px;
+    flex-shrink: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 32pt;
+    font-weight: 800;
+    color: #ffffff;
+  }
+  .hero-avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 999px; }
+  .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+  .hero-name { font-size: 19pt; font-weight: 800; color: #334155; text-transform: uppercase; letter-spacing: 0.4px; line-height: 1.1; }
+  .hero-role { font-size: 10.6pt; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.6px; margin-top: 3px; }
+  .main-card {
+    margin: 14px 24px 20px;
+    background: #ffffff;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 18px;
+    padding: 20px 22px;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+  }
+  .two-col { display: grid; grid-template-columns: 1.24fr 0.96fr; gap: 22px; }
+  .col-left { padding-right: 18px; border-right: 1.5px solid #cbd5e1; display: flex; flex-direction: column; gap: 16px; }
+  .col-right { display: flex; flex-direction: column; gap: 15px; }
+  .sec-head { font-size: 10.4pt; font-weight: 800; color: #334155; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 4px; margin-bottom: 10px; }
+  .pill-row { display: grid; grid-template-columns: 96px 1fr; gap: 12px; margin-bottom: 11px; align-items: start; }
+  .pill-col { display: flex; flex-direction: column; align-items: center; }
+  .year-pill {
+    background: ${accent};
+    color: #ffffff;
+    font-size: 8.2pt;
+    font-weight: 800;
+    padding: 5px 8px;
+    border-radius: 999px;
+    text-align: center;
+    width: 96px;
+  }
+  .pill-line { width: 2px; min-height: 36px; background: ${accent}; margin: 4px 0 0; opacity: 0.65; }
+  .item-role { font-weight: 800; font-size: 9.4pt; text-transform: uppercase; color: #1e293b; }
+  .item-comp { font-size: 9pt; font-weight: 600; color: #475569; margin-bottom: 3px; }
+  .bullets { padding-left: 15px; }
+  .bullets li { font-size: 8.6pt; color: #475569; margin-bottom: 2px; }
+  .bio-box { background: ${accent}; color: #ffffff; border-radius: 12px; padding: 10px 12px; text-align: center; font-size: 8.2pt; font-weight: 600; line-height: 1.48; }
+  .c-row { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 7px; font-size: 8.7pt; color: #334155; word-break: break-word; }
+  .c-badge { width: 21px; height: 21px; border-radius: 999px; background: ${accent}; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
+  .lang-row { display: grid; grid-template-columns: 88px 14px 1fr; font-size: 8.8pt; color: #334155; margin-bottom: 3px; }
+  .hobby-grid { display: flex; flex-wrap: wrap; gap: 14px; }
+  .hobby-item { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 58px; }
+  .hobby-ico { width: 32px; height: 32px; border-radius: 999px; background: ${accent}; display: flex; align-items: center; justify-content: center; }
+  .hobby-lbl { font-size: 8pt; font-weight: 600; color: #475569; text-align: center; }
+  .sk-badge-box { margin-top: 14px; border: 1.5px solid ${hexToRgba(accent, 0.35)}; background: #faf5ff; border-radius: 10px; padding: 9px 11px; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 7.8pt; font-weight: 800; color: #1e293b; margin-bottom: 6px; }
+  .sk-pill { background: ${accent}; color: #fff; padding: 2px 7px; border-radius: 99px; font-size: 7.2pt; }
+  .sk-badge-sub { font-size: 8.3pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px 7px; }
+  .sk-m-label { font-size: 7.1pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 8.8pt; color: #0f172a; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <div class="top-backdrop">
+    <header class="hero-card">
+      <div class="hero-avatar">
+        ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+      </div>
+      <div style="flex:1;min-width:0;">
+        <div class="hero-top">
+          <div>
+            <div class="hero-name">${escapeHtml(cv.fullName)}</div>
+            <div class="hero-role">${escapeHtml(cv.targetPosition)}</div>
+          </div>
+          ${renderWaQrBox(cv, waQrDataUrl, accent, 66)}
+        </div>
+        ${cv.summary.trim() ? `<p style="font-size:8.9pt;color:#475569;text-align:justify;">${escapeHtml(cv.summary)}</p>` : ''}
+      </div>
+    </header>
+  </div>
+
+  <div class="main-card">
+    <div class="two-col">
+      <div class="col-left">
+        ${validExperiences.length > 0 ? `
+        <section>
+          <div class="sec-head">Pengalaman Kerja</div>
+          ${validExperiences.map((exp, idx) => `
+            <div class="pill-row">
+              <div class="pill-col">
+                <div class="year-pill">${escapeHtml(exp.period)}</div>
+                ${idx < validExperiences.length - 1 ? '<div class="pill-line"></div>' : ''}
+              </div>
+              <div>
+                <div class="item-role">${escapeHtml(exp.role)}</div>
+                <div class="item-comp">${escapeHtml(exp.company)}</div>
+                ${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
+              </div>
+            </div>
+          `).join('')}
+        </section>` : ''}
+
+        ${validEducations.length > 0 ? `
+        <section>
+          <div class="sec-head">Pendidikan</div>
+          ${validEducations.map((edu) => `
+            <div class="pill-row" style="margin-bottom:8px;">
+              <div class="pill-col"><div class="year-pill">${escapeHtml(edu.graduationYear)}</div></div>
+              <div>
+                <div class="item-role">${escapeHtml(edu.schoolName)}</div>
+                <div class="item-comp">${escapeHtml(edu.major)}${edu.gpaOrRank ? ` · ${escapeHtml(edu.gpaOrRank)}` : ''}</div>
+              </div>
+            </div>
+          `).join('')}
+        </section>` : ''}
+
+        ${validCerts.length > 0 ? `
+        <section>
+          <div class="sec-head">Pelatihan</div>
+          <ul class="bullets">
+            ${validCerts.map((c) => `<li>${escapeHtml(c.title)} (${escapeHtml(c.issuer)}, ${escapeHtml(c.year)})</li>`).join('')}
+          </ul>
+        </section>` : ''}
+      </div>
+
+      <aside class="col-right">
+        ${bioLines.length > 0 ? `
+        <div class="bio-box">
+          ${bioLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}
+        </div>` : ''}
+
+        <section>
+          <div class="sec-head">Kontak</div>
+          ${cv.phone ? `<div class="c-row"><span class="c-badge">${renderCvIcon('phone', '#ffffff', 11)}</span><span>${escapeHtml(cv.phone)}</span></div>` : ''}
+          ${cv.email ? `<div class="c-row"><span class="c-badge">${renderCvIcon('mail', '#ffffff', 11)}</span><span>${escapeHtml(cv.email)}</span></div>` : ''}
+          ${cv.address ? `<div class="c-row"><span class="c-badge">${renderCvIcon('pin', '#ffffff', 11)}</span><span>${escapeHtml(cv.address)}</span></div>` : ''}
+        </section>
+
+        ${[...validHard, ...validSoft].length > 0 ? `
+        <section>
+          <div class="sec-head">Keahlian</div>
+          <ul class="bullets">
+            ${[...validHard, ...validSoft].slice(0, 7).map((s) => `<li>${escapeHtml(s)}</li>`).join('')}
+          </ul>
+        </section>` : ''}
+
+        ${validLangs.length > 0 ? `
+        <section>
+          <div class="sec-head">Bahasa</div>
+          ${validLangs.map((l) => {
+            const p = splitLanguageRow(l);
+            return `<div class="lang-row"><span>${escapeHtml(p.lang)}</span><span>|</span><span>${escapeHtml(p.level)}</span></div>`;
+          }).join('')}
+        </section>` : ''}
+
+        ${validHobbies.length > 0 ? `
+        <section>
+          <div class="sec-head">Hobi</div>
+          <div class="hobby-grid">
+            ${validHobbies.slice(0, 4).map((h, i) => `
+              <div class="hobby-item">
+                <div class="hobby-ico">${renderCvIcon(hobbyIcons[i % hobbyIcons.length], '#ffffff', 15)}</div>
+                <div class="hobby-lbl">${escapeHtml(h)}</div>
+              </div>
+            `).join('')}
+          </div>
+        </section>` : ''}
+      </aside>
+    </div>
+
+    ${verificationHtml}
+  </div>
+</body>
+</html>`;
+  }
+
+  // --------------------------------------------------------------------------
+  // TEMPLATE 18 (REF 4): BINGKAI EMAS & PITA (AMBER BORDER + CHARCOAL SIDEBAR)
+  // --------------------------------------------------------------------------
+  if (cv.templateId === 'kreatif_amber_frame') {
+    const bioLines = renderCompactBiodataLines(cv);
+    return `<!doctype html>
+<html lang="id">
+<head>
+${commonHead}
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif;
+    color: #1f2937;
+    background: #ffffff;
+    font-size: 9.4pt;
+    line-height: 1.44;
+    width: 794px;
+    min-height: 1122px;
+    margin: 0 auto;
+    border: 8px solid ${accent};
+    position: relative;
+  }
+  .layout { display: grid; grid-template-columns: 248px 1fr; min-height: 1106px; }
+  .sidebar { background: #3b3d40; color: #ffffff; padding-bottom: 22px; display: flex; flex-direction: column; gap: 14px; }
+  .ribbon-top {
+    width: 176px;
+    margin: 0 auto 4px;
+    background: ${accent};
+    border-radius: 0 0 90px 90px;
+    padding: 26px 14px 16px;
+    display: flex;
+    justify-content: center;
+  }
+  .avatar-circle {
+    width: 144px;
+    height: 144px;
+    border-radius: 999px;
+    overflow: hidden;
+    border: 5px solid #ffffff;
+    background: #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 34pt;
+    font-weight: 800;
+    color: #3b3d40;
+  }
+  .avatar-circle img { width: 100%; height: 100%; object-fit: cover; }
+  .sb-contacts { padding: 0 18px; display: flex; flex-direction: column; gap: 7px; }
+  .sb-c-row { display: flex; align-items: flex-start; gap: 9px; font-size: 8.5pt; color: #f1f5f9; word-break: break-word; }
+  .sb-c-ico { width: 19px; height: 19px; border-radius: 99px; background: ${accent}; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
+  .sb-bio-hairline {
+    margin: 2px 18px;
+    border-top: 1px solid rgba(255,255,255,0.28);
+    border-bottom: 1px solid rgba(255,255,255,0.28);
+    padding: 8px 4px;
+    text-align: center;
+    font-size: 8.1pt;
+    line-height: 1.5;
+    color: #f8fafc;
+  }
+  .split-pill-head { display: flex; align-items: stretch; margin-bottom: 8px; }
+  .split-white-tab { width: 22px; background: #ffffff; flex-shrink: 0; }
+  .split-accent-pill {
+    background: ${accent};
+    color: #111827;
+    font-size: 9.8pt;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    padding: 4px 20px 4px 12px;
+    border-radius: 0 99px 99px 0;
+    min-width: 118px;
+  }
+  .sb-vert-list { margin-left: 22px; padding-left: 11px; border-left: 1.5px solid rgba(255,255,255,0.5); display: flex; flex-direction: column; gap: 4px; font-size: 8.6pt; color: #f1f5f9; padding-right: 12px; }
+  .lang-row { display: grid; grid-template-columns: 78px 12px 1fr; }
+  .main { padding: 22px 26px; display: flex; flex-direction: column; gap: 14px; background: #ffffff; }
+  .main-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1.5px solid #3b3d40; padding-bottom: 12px; }
+  .main-name { font-size: 20pt; font-weight: 800; color: #1f2937; text-transform: uppercase; line-height: 1.1; }
+  .main-role { font-size: 10.6pt; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.6px; margin-top: 3px; }
+  .tl-wrap { margin-left: 13px; border-left: 2px solid ${accent}; padding-left: 24px; display: flex; flex-direction: column; gap: 13px; }
+  .tl-sec { position: relative; }
+  .tl-head { position: relative; display: flex; align-items: center; margin-bottom: 7px; }
+  .tl-ico { position: absolute; left: -37.5px; top: -2px; width: 25px; height: 25px; border-radius: 999px; background: ${accent}; display: flex; align-items: center; justify-content: center; border: 2px solid #ffffff; }
+  .tl-title { font-size: 10.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #111827; }
+  .tl-item { position: relative; margin-bottom: 9px; }
+  .tl-dot { position: absolute; left: -29.5px; top: 4px; width: 9px; height: 9px; border-radius: 99px; background: ${accent}; }
+  .tl-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .tl-role { font-weight: 800; font-size: 9.6pt; text-transform: uppercase; color: #111827; }
+  .tl-period { font-weight: 800; font-size: 8.8pt; color: #111827; white-space: nowrap; }
+  .tl-sub { font-size: 9.1pt; font-weight: 600; color: #374151; }
+  .tl-bullets { margin-top: 3px; padding-left: 14px; }
+  .tl-bullets li { font-size: 8.8pt; color: #4b5563; margin-bottom: 1.5px; }
+  .sk-badge-box { border: 1.5px solid #cbd5e1; background: #fffbeb; border-radius: 10px; padding: 9px 11px; margin-top: auto; }
+  .sk-badge-head { display: flex; justify-content: space-between; align-items: center; font-size: 7.8pt; font-weight: 800; color: #1f2937; margin-bottom: 6px; }
+  .sk-pill { background: #3b3d40; color: #fff; padding: 2px 7px; border-radius: 99px; font-size: 7.2pt; }
+  .sk-badge-sub { font-size: 8.3pt; color: #334155; }
+  .sk-metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .sk-metric { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 4px 7px; }
+  .sk-m-label { font-size: 7.1pt; color: #64748b; font-weight: 600; }
+  .sk-m-val { font-size: 8.8pt; color: #1f2937; font-weight: 800; }
+  ${wm.css}
+</style>
+</head>
+<body>
+  ${wm.html}
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="ribbon-top">
+        <div class="avatar-circle">
+          ${cv.photoUrl ? `<img src="${escapeHtml(cv.photoUrl)}" alt="Foto" />` : escapeHtml((cv.fullName || 'K').charAt(0).toUpperCase())}
+        </div>
+      </div>
+
+      <div class="sb-contacts">
+        ${cv.phone ? `<div class="sb-c-row"><span class="sb-c-ico">${renderCvIcon('phone', '#111827', 10)}</span><span>${escapeHtml(cv.phone)}</span></div>` : ''}
+        ${cv.email ? `<div class="sb-c-row"><span class="sb-c-ico">${renderCvIcon('mail', '#111827', 10)}</span><span>${escapeHtml(cv.email)}</span></div>` : ''}
+        ${cv.address ? `<div class="sb-c-row"><span class="sb-c-ico">${renderCvIcon('pin', '#111827', 10)}</span><span>${escapeHtml(cv.address)}</span></div>` : ''}
+      </div>
+
+      ${bioLines.length > 0 ? `
+      <div class="sb-bio-hairline">
+        ${bioLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}
+      </div>` : ''}
+
+      ${[...validHard, ...validSoft].length > 0 ? `
+      <div>
+        <div class="split-pill-head"><div class="split-white-tab"></div><div class="split-accent-pill">Keahlian</div></div>
+        <div class="sb-vert-list">
+          ${[...validHard, ...validSoft].slice(0, 7).map((s) => `<div>${escapeHtml(s)}</div>`).join('')}
+        </div>
+      </div>` : ''}
+
+      ${validLangs.length > 0 ? `
+      <div>
+        <div class="split-pill-head"><div class="split-white-tab"></div><div class="split-accent-pill">Bahasa</div></div>
+        <div class="sb-vert-list">
+          ${validLangs.map((l) => {
+            const p = splitLanguageRow(l);
+            return `<div class="lang-row"><span>${escapeHtml(p.lang)}</span><span>|</span><span>${escapeHtml(p.level)}</span></div>`;
+          }).join('')}
+        </div>
+      </div>` : ''}
+
+      ${validHobbies.length > 0 ? `
+      <div>
+        <div class="split-pill-head"><div class="split-white-tab"></div><div class="split-accent-pill">Hobi</div></div>
+        <div class="sb-vert-list">
+          ${validHobbies.map((h) => `<div>${escapeHtml(h)}</div>`).join('')}
+        </div>
+      </div>` : ''}
+    </aside>
+
+    <main class="main">
+      <header class="main-head">
+        <div style="flex:1;min-width:0;">
+          <div class="main-name">${escapeHtml(cv.fullName)}</div>
+          <div class="main-role">${escapeHtml(cv.targetPosition)}</div>
+        </div>
+        ${renderWaQrBox(cv, waQrDataUrl, accent, 68)}
+      </header>
+
+      <div class="tl-wrap">
+        ${cv.summary.trim() ? `
+        <section class="tl-sec">
+          <div class="tl-head"><span class="tl-ico">${renderCvIcon('user', '#111827', 12)}</span><span class="tl-title">Tentang Saya</span></div>
+          <p style="font-size:9pt;color:#374151;text-align:justify;">${escapeHtml(cv.summary)}</p>
+        </section>` : ''}
+
+        ${validExperiences.length > 0 ? `
+        <section class="tl-sec">
+          <div class="tl-head"><span class="tl-ico">${renderCvIcon('briefcase', '#111827', 12)}</span><span class="tl-title">Pengalaman Kerja</span></div>
+          ${validExperiences.map((exp) => `
+            <div class="tl-item">
+              <span class="tl-dot"></span>
+              <div class="tl-row">
+                <span class="tl-role">${escapeHtml(exp.role)}</span>
+                <span class="tl-period">${escapeHtml(exp.period)}</span>
+              </div>
+              <div class="tl-sub">${escapeHtml(exp.company)}</div>
+              ${exp.bullets.filter((b) => b.trim()).length > 0 ? `<ul class="tl-bullets">${exp.bullets.filter((b) => b.trim()).map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
+            </div>
+          `).join('')}
+        </section>` : ''}
+
+        ${validEducations.length > 0 ? `
+        <section class="tl-sec">
+          <div class="tl-head"><span class="tl-ico">${renderCvIcon('cap', '#111827', 12)}</span><span class="tl-title">Pendidikan</span></div>
+          ${validEducations.map((edu) => `
+            <div class="tl-item">
+              <span class="tl-dot"></span>
+              <div class="tl-row">
+                <span class="tl-role">${escapeHtml(edu.schoolName)}</span>
+                <span class="tl-period">${escapeHtml(edu.graduationYear)}</span>
+              </div>
+              <div style="font-size:8.9pt;color:#4b5563;">${escapeHtml(edu.major)}${edu.gpaOrRank ? ` — ${escapeHtml(edu.gpaOrRank)}` : ''}</div>
+            </div>
+          `).join('')}
+        </section>` : ''}
+
+        ${validCerts.length > 0 ? `
+        <section class="tl-sec">
+          <div class="tl-head"><span class="tl-ico">${renderCvIcon('award', '#111827', 12)}</span><span class="tl-title">Pelatihan & Sertifikasi</span></div>
+          ${validCerts.map((c) => `
+            <div class="tl-item" style="margin-bottom:4px;">
+              <span class="tl-dot"></span>
+              <div style="font-size:8.9pt;color:#1f2937;font-weight:600;">${escapeHtml(c.title)} (${escapeHtml(c.issuer)}, ${escapeHtml(c.year)})</div>
+            </div>
+          `).join('')}
+        </section>` : ''}
+      </div>
+
+      ${verificationHtml}
+    </main>
+  </div>
+</body>
+</html>`;
+  }
+
+  return '';
 }
 
 /**
  * Direct client-side PDF download via html2pdf.js (offscreen isolated light container)
  */
 export async function downloadCvPdfDirect(cv: CvProfileData, user: RegisteredUser | null): Promise<void> {
-  const html = buildCvDocumentHtml(cv, user, { watermark: false });
+  const waQrDataUrl = cv.showWaQrCode !== false ? await generateWhatsAppQrDataUrl(cv.phone) : '';
+  const html = buildCvDocumentHtml(cv, user, { watermark: false, waQrDataUrl });
   const parser = new DOMParser();
   const parsedDoc = parser.parseFromString(html, 'text/html');
 
@@ -2296,8 +3359,9 @@ export async function downloadCvPdfDirect(cv: CvProfileData, user: RegisteredUse
 /**
  * Native browser vector print / Save as PDF (100% ATS selectable text)
  */
-export function printCvVectorPdf(cv: CvProfileData, user: RegisteredUser | null): void {
-  const html = buildCvDocumentHtml(cv, user, { watermark: false });
+export async function printCvVectorPdf(cv: CvProfileData, user: RegisteredUser | null): Promise<void> {
+  const waQrDataUrl = cv.showWaQrCode !== false ? await generateWhatsAppQrDataUrl(cv.phone) : '';
+  const html = buildCvDocumentHtml(cv, user, { watermark: false, waQrDataUrl });
   const title = `CV_${(cv.fullName || 'Kandidat').replace(/\s+/g, '_')}`;
 
   const iframe = document.createElement('iframe');
