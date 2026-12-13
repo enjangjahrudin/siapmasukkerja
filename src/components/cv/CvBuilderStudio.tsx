@@ -41,6 +41,8 @@ import {
   saveUserCvProfile,
 } from '../../utils/auth-storage';
 import {
+  CV_ACCENT_COLORS,
+  CV_TEMPLATE_CATALOG,
   CvProfileData,
   CvTemplateId,
   buildCvDocumentHtml,
@@ -56,26 +58,137 @@ interface CvBuilderStudioProps {
 
 type EditorTab = 'template_bio' | 'summary' | 'experience' | 'skills_edu' | 'audit';
 
-const TEMPLATE_OPTIONS: { id: CvTemplateId; name: string; tag: string; desc: string }[] = [
-  {
-    id: 'ats_industri',
-    name: 'ATS Pabrik / Industri',
-    tag: 'Paling Aman Lolos ATS',
-    desc: '1 kolom tegas, mudah dipindai HRD Astra, Toyota, Epson & sistem ATS.',
-  },
-  {
-    id: 'modern_pro',
-    name: 'Modern Berfoto',
-    tag: 'Visual Seimbang',
-    desc: '2 kolom dengan sidebar gelap elegan, foto formal & chip skill.',
-  },
-  {
-    id: 'eksekutif_bumn',
-    name: 'Eksekutif BUMN',
-    tag: 'Resmi & Berwibawa',
-    desc: 'Header navy korporat dengan grid kompetensi inti, cocok untuk BUMN/KAI.',
-  },
-];
+const renderTemplateThumb = (id: CvTemplateId, accent: string, compact = false) => {
+  const sizeCls = compact ? 'w-11 h-14' : 'w-14 h-[72px]';
+  const baseCls = `${sizeCls} bg-white rounded-md border border-slate-300 overflow-hidden shrink-0 shadow-xs relative`;
+
+  if (id === 'modern_pro') {
+    return (
+      <div className={`${baseCls} flex`}>
+        <div className="w-[34%] h-full bg-slate-900 p-1 flex flex-col gap-1">
+          <div className="w-3 h-3 rounded-sm mx-auto" style={{ backgroundColor: accent }} />
+          <div className="h-0.5 w-full bg-slate-600 rounded" />
+          <div className="h-0.5 w-3/4 bg-slate-600 rounded" />
+        </div>
+        <div className="flex-1 p-1.5 flex flex-col gap-1">
+          <div className="h-1.5 w-4/5 bg-slate-800 rounded" />
+          <div className="h-1 w-2/5 rounded" style={{ backgroundColor: accent }} />
+          <div className="h-0.5 w-full bg-slate-300 rounded mt-0.5" />
+          <div className="h-0.5 w-full bg-slate-200 rounded" />
+          <div className="h-0.5 w-3/4 bg-slate-200 rounded" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'clean_nordic') {
+    return (
+      <div className={`${baseCls} flex`}>
+        <div className="w-[34%] h-full bg-slate-100 border-r border-slate-200 p-1 flex flex-col gap-1">
+          <div className="w-3 h-3 rounded-full mx-auto border" style={{ borderColor: accent }} />
+          <div className="h-0.5 w-full bg-slate-400 rounded" />
+          <div className="h-0.5 w-2/3 bg-slate-300 rounded" />
+        </div>
+        <div className="flex-1 p-1.5 flex flex-col gap-1">
+          <div className="h-1.5 w-4/5 bg-slate-800 rounded" />
+          <div className="h-0.5 w-full bg-slate-300 rounded mt-0.5" />
+          <div className="h-0.5 w-full bg-slate-200 rounded" />
+          <div className="h-0.5 w-3/4 bg-slate-200 rounded" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'eksekutif_bumn') {
+    return (
+      <div className={`${baseCls} flex flex-col`}>
+        <div className="h-[30%] bg-slate-900 p-1 flex flex-col justify-center gap-0.5 border-b-2" style={{ borderColor: accent }}>
+          <div className="h-1 w-2/3 bg-white rounded" />
+          <div className="h-0.5 w-2/5 bg-sky-400 rounded" />
+        </div>
+        <div className="flex-1 p-1.5 flex flex-col gap-1">
+          <div className="grid grid-cols-3 gap-0.5">
+            <div className="h-1.5 bg-slate-200 rounded-xs" />
+            <div className="h-1.5 bg-slate-200 rounded-xs" />
+            <div className="h-1.5 bg-slate-200 rounded-xs" />
+          </div>
+          <div className="h-0.5 w-full bg-slate-300 rounded" />
+          <div className="h-0.5 w-5/6 bg-slate-200 rounded" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'teknik_timeline') {
+    return (
+      <div className={`${baseCls} p-1.5 flex flex-col gap-1`}>
+        <div className="border-t-2 border-slate-800 pt-0.5">
+          <div className="h-1 w-3/4 bg-slate-800 rounded" />
+        </div>
+        <div className="flex-1 border-l-2 pl-1.5 ml-1 flex flex-col justify-around" style={{ borderColor: accent }}>
+          <div className="h-1 w-full bg-slate-300 rounded" />
+          <div className="h-1 w-4/5 bg-slate-300 rounded" />
+          <div className="h-1 w-5/6 bg-slate-200 rounded" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'korporat_split') {
+    return (
+      <div className={`${baseCls} flex flex-col`}>
+        <div className="h-[24%] p-1 border-b-2 flex items-center justify-between" style={{ borderColor: accent }}>
+          <div className="h-1 w-1/2 bg-slate-800 rounded" />
+          <div className="w-2.5 h-2.5 rounded-xs bg-slate-300" />
+        </div>
+        <div className="flex-1 flex">
+          <div className="flex-1 p-1 flex flex-col gap-1">
+            <div className="h-0.5 w-full bg-slate-300 rounded" />
+            <div className="h-0.5 w-4/5 bg-slate-200 rounded" />
+          </div>
+          <div className="w-[34%] bg-slate-100 border-l border-slate-200 p-1 flex flex-col gap-1">
+            <div className="h-1 w-full bg-slate-300 rounded" />
+            <div className="h-1 w-3/4 bg-slate-300 rounded" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (id === 'klasik_formal') {
+    return (
+      <div className={`${baseCls} p-1.5 flex flex-col items-center gap-1`}>
+        <div className="h-1.5 w-3/4 bg-slate-800 rounded" />
+        <div className="h-[2px] w-full border-y border-slate-700" />
+        <div className="w-full space-y-1 pt-0.5">
+          <div className="h-0.5 w-2/5 rounded" style={{ backgroundColor: accent }} />
+          <div className="h-0.5 w-full bg-slate-300 rounded" />
+          <div className="h-0.5 w-5/6 bg-slate-200 rounded" />
+        </div>
+      </div>
+    );
+  }
+  if (id === 'kreatif_studio') {
+    return (
+      <div className={`${baseCls} p-1.5 flex flex-col gap-1`}>
+        <div className="bg-slate-100 rounded p-1 border-l-4" style={{ borderColor: accent }}>
+          <div className="h-1 w-3/4 bg-slate-800 rounded" />
+          <div className="h-0.5 w-1/2 bg-slate-400 rounded mt-0.5" />
+        </div>
+        <div className="h-1.5 w-1/3 rounded-full" style={{ backgroundColor: accent }} />
+        <div className="h-0.5 w-full bg-slate-300 rounded" />
+        <div className="h-0.5 w-4/5 bg-slate-200 rounded" />
+      </div>
+    );
+  }
+  // ats_industri
+  return (
+    <div className={`${baseCls} p-1.5 flex flex-col gap-1`}>
+      <div className="border-b border-slate-800 pb-1">
+        <div className="h-1.5 w-3/4 bg-slate-900 rounded" />
+        <div className="h-0.5 w-1/2 rounded mt-0.5" style={{ backgroundColor: accent }} />
+      </div>
+      <div className="h-0.5 w-full bg-slate-300 rounded" />
+      <div className="h-0.5 w-5/6 bg-slate-200 rounded" />
+      <div className="h-0.5 w-2/3 bg-slate-200 rounded" />
+    </div>
+  );
+};
 
 const SYPAY_METHODS = [
   { id: 'QRIS', label: 'QRIS', sublabel: 'QRIS (GoPay/DANA/OVO/m-Banking)' },
@@ -92,6 +205,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
   const [cvData, setCvData] = useState<CvProfileData>(() => createDefaultCvData(activeUser));
   const [isCvPro, setIsCvPro] = useState<boolean>(() => Boolean(isAdmin || activeUser?.isAdmin || activeUser?.cvProUnlocked));
   const [activeEditorTab, setActiveEditorTab] = useState<EditorTab>('template_bio');
+  const [templateCategoryFilter, setTemplateCategoryFilter] = useState<'all' | 'ats' | 'modern' | 'formal'>('all');
   const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
 
   // Persistence & UI feedback states
@@ -604,12 +718,45 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
           {/* TAB 1: TEMPLATE & BIODATA */}
           {activeEditorTab === 'template_bio' && (
             <div className={`rounded-2xl border p-4 sm:p-5 space-y-5 ${cardBg}`}>
-              <div className="space-y-2.5">
-                <label className="text-xs font-extrabold uppercase tracking-wider block">
-                  Pilih Desain Template HRD-Ready
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {TEMPLATE_OPTIONS.map((tpl) => {
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold uppercase tracking-wider">
+                    Pilih Desain Template HRD-Ready ({CV_TEMPLATE_CATALOG.length} Pilihan)
+                  </label>
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        { id: 'all', label: `Semua (${CV_TEMPLATE_CATALOG.length})` },
+                        { id: 'ats', label: 'ATS / Pabrik' },
+                        { id: 'modern', label: 'Modern' },
+                        { id: 'formal', label: 'BUMN / Formal' },
+                      ] as const
+                    ).map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setTemplateCategoryFilter(cat.id);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-colors ${
+                          templateCategoryFilter === cat.id
+                            ? 'bg-brand-600 border-brand-600 text-white'
+                            : isDark
+                            ? 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {CV_TEMPLATE_CATALOG.filter(
+                    (tpl) => templateCategoryFilter === 'all' || tpl.category === templateCategoryFilter
+                  ).map((tpl) => {
                     const selected = cvData.templateId === tpl.id;
                     return (
                       <button
@@ -619,7 +766,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                           sounds.playClick();
                           setCvData((prev) => ({ ...prev, templateId: tpl.id }));
                         }}
-                        className={`p-3 rounded-xl border text-left transition-all space-y-1 ${
+                        className={`p-3 rounded-xl border text-left transition-all flex items-start gap-3 ${
                           selected
                             ? isDark
                               ? 'border-brand-500 bg-brand-500/10 ring-2 ring-brand-500/20'
@@ -629,13 +776,16 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                             : 'border-slate-200 bg-slate-50 hover:border-slate-300'
                         }`}
                       >
-                        <span className="text-[9px] font-bold uppercase px-2 py-0.5 rounded bg-brand-600/15 text-brand-500 inline-block">
-                          {tpl.tag}
-                        </span>
-                        <div className="text-xs font-extrabold">{tpl.name}</div>
-                        <p className={`text-[10px] leading-snug ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                          {tpl.desc}
-                        </p>
+                        {renderTemplateThumb(tpl.id, cvData.accentColor)}
+                        <div className="space-y-1 min-w-0">
+                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-brand-600/15 text-brand-500 inline-block">
+                            {tpl.tag}
+                          </span>
+                          <div className="text-xs font-extrabold truncate">{tpl.name}</div>
+                          <p className={`text-[10px] leading-snug line-clamp-2 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                            {tpl.desc}
+                          </p>
+                        </div>
                       </button>
                     );
                   })}
@@ -684,18 +834,22 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="text-[11px] font-semibold text-slate-400 mr-1">Warna Aksen:</span>
-                  {['#0270c7', '#0f766e', '#1d4ed8', '#334155'].map((hex) => (
+                  {CV_ACCENT_COLORS.map((c) => (
                     <button
-                      key={hex}
+                      key={c.hex}
                       type="button"
-                      onClick={() => setCvData((prev) => ({ ...prev, accentColor: hex }))}
+                      onClick={() => {
+                        sounds.playClick();
+                        setCvData((prev) => ({ ...prev, accentColor: c.hex }));
+                      }}
+                      title={c.name}
                       className={`w-6 h-6 rounded-full border-2 transition-transform ${
-                        cvData.accentColor === hex ? 'scale-110 border-white ring-2 ring-brand-500' : 'border-transparent'
+                        cvData.accentColor === c.hex ? 'scale-110 border-white ring-2 ring-brand-500' : 'border-transparent'
                       }`}
-                      style={{ backgroundColor: hex }}
-                      aria-label={`Pilih aksen ${hex}`}
+                      style={{ backgroundColor: c.hex }}
+                      aria-label={`Pilih aksen ${c.name}`}
                     />
                   ))}
                 </div>
@@ -1478,6 +1632,63 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
             )}
           </div>
 
+          {/* Quick Template & Accent Switcher Strip right inside Preview */}
+          <div className={`rounded-2xl border p-3 space-y-2.5 ${cardBg}`}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className={`text-[11px] font-extrabold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                Ganti Desain CV ({CV_TEMPLATE_CATALOG.length} Pilihan)
+              </span>
+              <div className="flex items-center gap-1.5">
+                {CV_ACCENT_COLORS.map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setCvData((prev) => ({ ...prev, accentColor: c.hex }));
+                    }}
+                    title={c.name}
+                    className={`w-4 h-4 rounded-full border transition-transform ${
+                      cvData.accentColor === c.hex ? 'scale-125 border-white ring-2 ring-brand-500' : 'border-slate-300/60'
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                    aria-label={`Aksen ${c.name}`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {CV_TEMPLATE_CATALOG.map((tpl) => {
+                const selected = cvData.templateId === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setCvData((prev) => ({ ...prev, templateId: tpl.id }));
+                    }}
+                    className={`shrink-0 p-2 rounded-xl border flex flex-col items-center gap-1.5 w-[92px] transition-all ${
+                      selected
+                        ? isDark
+                          ? 'border-brand-500 bg-brand-500/15 ring-1 ring-brand-500/40'
+                          : 'border-brand-600 bg-brand-50 ring-1 ring-brand-500/30'
+                        : isDark
+                        ? 'border-slate-800 bg-slate-950 hover:border-slate-700'
+                        : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                    }`}
+                  >
+                    {renderTemplateThumb(tpl.id, cvData.accentColor, true)}
+                    <span className={`text-[10px] font-bold leading-tight text-center line-clamp-2 ${selected ? 'text-brand-500' : ''}`}>
+                      {tpl.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Scaled White A4 Document Frame */}
           <div
             ref={previewContainerRef}
@@ -1512,7 +1723,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                   Aktifkan CV Builder Pro — Sekali Bayar Rp 15.000
                 </div>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  Hapus watermark, buka 3 template HRD, AI Writer HRD otomatis & bebas edit/unduh PDF selamanya.
+                  Hapus watermark, buka 8 template HRD, AI Writer HRD otomatis & bebas edit/unduh PDF selamanya.
                 </p>
               </div>
               <button
@@ -1732,7 +1943,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                     </li>
                     <li className="flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                      <span>3 Template HRD + Lencana Skor Tes SiapKerja</span>
+                      <span>8 Template HRD (ATS, Modern, Timeline, BUMN, Klasik) + Lencana Skor Tes</span>
                     </li>
                   </ul>
                 </div>

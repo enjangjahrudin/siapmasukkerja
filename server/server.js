@@ -2335,7 +2335,7 @@ const CV_PRO_PACKAGE = {
   amount: 15000,
   badge: 'Akses Permanen',
   title: 'CV Builder Pro HRD-Ready',
-  desc: '3 Template ATS/Modern/BUMN, AI Writer HRD & Unduh PDF HD tanpa batas',
+  desc: '8 Template HRD-Ready (ATS/Modern/Timeline/BUMN), AI Writer HRD & Unduh PDF HD tanpa batas',
   isPopular: true
 };
 
