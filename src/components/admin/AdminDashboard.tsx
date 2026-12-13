@@ -112,6 +112,52 @@ export interface PartnerSchoolInfo {
   isConfigured: boolean;
 }
 
+export interface AdminPaymentRecord {
+  externalRef: string;
+  invoiceId: string | null;
+  userId: string;
+  userName: string;
+  userSchool: string;
+  userMajor: string;
+  userPhone: string;
+  userEmail: string;
+  userCurrentTokens: number | null;
+  packageId: string;
+  packageName: string;
+  tokensAmount: number;
+  amount: number;
+  fee: number;
+  totalAmount: number;
+  paymentMethod: string;
+  paymentProvider: string | null;
+  paymentUrl: string | null;
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'FAILED' | 'REFUNDED' | string;
+  tokensCredited: boolean;
+  paidAt: string | null;
+  expiredAt: string | null;
+  createdAt: string | null;
+}
+
+export interface AdminPaymentSummary {
+  totalTransactions: number;
+  paidCount: number;
+  pendingCount: number;
+  expiredCount: number;
+  refundedCount: number;
+  totalRevenuePaid: number;
+  totalGrossPaid: number;
+  totalTokensSold: number;
+  todayPaidCount: number;
+  todayRevenuePaid: number;
+  monthPaidCount: number;
+  monthRevenuePaid: number;
+  favoriteMethod: string | null;
+  favoriteMethodSharePct: number;
+  topPackage: string | null;
+  gatewayConfigured: boolean;
+  gatewayUrl: string;
+}
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobileApp, onLogoutAdmin }) => {
   const { isDark, toggleTheme } = useTheme();
   const [adminTab, setAdminTab] = useState<'overview' | 'candidates' | 'schools' | 'questions' | 'interview-ai' | 'videos' | 'finance' | 'system'>('overview');
@@ -169,6 +215,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobile
   const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
   const [candidateToResetPassword, setCandidateToResetPassword] = useState<RegisteredUser | null>(null);
   const [isResetPasswordModalOpen, setIsResetPasswordModalOpen] = useState<boolean>(false);
+
+  // Live Finance & Syahaja Pay State
+  const [adminPayments, setAdminPayments] = useState<AdminPaymentRecord[]>([]);
+  const [paymentSummary, setPaymentSummary] = useState<AdminPaymentSummary | null>(null);
+  const [isLoadingPayments, setIsLoadingPayments] = useState<boolean>(false);
+  const [paymentSearch, setPaymentSearch] = useState<string>('');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'ALL' | 'PAID' | 'PENDING' | 'EXPIRED' | 'REFUNDED'>('ALL');
+  const [syncingPaymentRef, setSyncingPaymentRef] = useState<string | null>(null);
+  const [paymentActionNotice, setPaymentActionNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Video CMS State
   const [videoList, setVideoList] = useState<EducationVideo[]>(() => getStoredVideos());
@@ -512,10 +567,158 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobile
 
   useEffect(() => {
     fetchLiveCandidates();
+    fetchAdminPayments();
     // Auto-refresh poll every 8 seconds for live monitoring
     const interval = setInterval(fetchLiveCandidates, 8000);
     return () => clearInterval(interval);
   }, []);
+
+  const getAdminHeaders = () => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    try {
+      const secret = localStorage.getItem('siapkerja_admin_secret');
+      if (secret) headers['X-Admin-Key'] = secret;
+    } catch (_) {}
+    return headers;
+  };
+
+  const fetchAdminPayments = async () => {
+    setIsLoadingPayments(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/payments`, { headers: getAdminHeaders() });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        if (Array.isArray(json.transactions)) setAdminPayments(json.transactions);
+        if (json.summary) setPaymentSummary(json.summary);
+      }
+    } catch (_) {
+      // ignore offline
+    } finally {
+      setIsLoadingPayments(false);
+    }
+  };
+
+  useEffect(() => {
+    if (adminTab === 'finance') {
+      fetchAdminPayments();
+    }
+  }, [adminTab]);
+
+  const handleSyncAdminPayment = async (externalRef: string) => {
+    setSyncingPaymentRef(externalRef);
+    setPaymentActionNotice(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/payments/${encodeURIComponent(externalRef)}/sync`, {
+        method: 'POST',
+        headers: getAdminHeaders()
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        if (json.status === 'PAID') {
+          setPaymentActionNotice({
+            type: 'success',
+            message: json.creditedNow
+              ? `Tagihan ${externalRef} terkonfirmasi LUNAS dan kredit berhasil ditambahkan!`
+              : `Tagihan ${externalRef} berstatus LUNAS.`
+          });
+        } else {
+          setPaymentActionNotice({
+            type: 'success',
+            message: `Status tagihan ${externalRef} disinkronkan: ${json.status}.`
+          });
+        }
+        await Promise.all([fetchAdminPayments(), fetchLiveCandidates()]);
+      } else {
+        setPaymentActionNotice({
+          type: 'error',
+          message: json.message || 'Gagal menyinkronkan status tagihan.'
+        });
+      }
+    } catch (_) {
+      setPaymentActionNotice({
+        type: 'error',
+        message: 'Gagal terhubung ke server saat menyinkronkan status.'
+      });
+    } finally {
+      setSyncingPaymentRef(null);
+    }
+  };
+
+  const filteredAdminPayments = useMemo(() => {
+    const q = paymentSearch.trim().toLowerCase();
+    return adminPayments.filter((tx) => {
+      const matchStatus = paymentStatusFilter === 'ALL' || tx.status === paymentStatusFilter;
+      if (!matchStatus) return false;
+      if (!q) return true;
+      return (
+        (tx.userName || '').toLowerCase().includes(q) ||
+        (tx.userSchool || '').toLowerCase().includes(q) ||
+        (tx.userPhone || '').toLowerCase().includes(q) ||
+        (tx.externalRef || '').toLowerCase().includes(q) ||
+        (tx.invoiceId || '').toLowerCase().includes(q) ||
+        (tx.packageName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [adminPayments, paymentSearch, paymentStatusFilter]);
+
+  const handleExportPaymentsCsv = () => {
+    const escapeCsv = (val: unknown) => {
+      if (val === null || val === undefined) return '""';
+      return `"${String(val).replace(/"/g, '""')}"`;
+    };
+    const headers = [
+      'No',
+      'Waktu Dibuat',
+      'External Ref',
+      'Invoice SyPay',
+      'Nama Peserta',
+      'Asal SMK',
+      'WhatsApp',
+      'Paket',
+      'Kredit Sesi',
+      'Metode',
+      'Nominal Paket (IDR)',
+      'Biaya Layanan (IDR)',
+      'Total Bayar (IDR)',
+      'Status',
+      'Kredit Masuk',
+      'Waktu Lunas'
+    ];
+    const lines = [headers.join(',')];
+    filteredAdminPayments.forEach((tx, idx) => {
+      lines.push(
+        [
+          idx + 1,
+          escapeCsv(tx.createdAt ? new Date(tx.createdAt).toLocaleString('id-ID') : '-'),
+          escapeCsv(tx.externalRef),
+          escapeCsv(tx.invoiceId || '-'),
+          escapeCsv(tx.userName),
+          escapeCsv(tx.userSchool),
+          escapeCsv(tx.userPhone),
+          escapeCsv(tx.packageName),
+          tx.tokensAmount,
+          escapeCsv(tx.paymentMethod),
+          tx.amount,
+          tx.fee,
+          tx.totalAmount,
+          escapeCsv(tx.status),
+          escapeCsv(tx.tokensCredited ? 'Ya' : 'Belum'),
+          escapeCsv(tx.paidAt ? new Date(tx.paidAt).toLocaleString('id-ID') : '-')
+        ].join(',')
+      );
+    });
+    const csvContent = '\uFEFF' + lines.join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    link.href = url;
+    link.download = `Laporan_Pembayaran_SiapKerja_${dateStamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const candidateListOnly = candidates.filter(c => !c.isAdmin);
 
@@ -994,7 +1197,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobile
               { id: 'questions', label: 'Bank Soal 1.000+', icon: Database },
               { id: 'interview-ai', label: 'AI Interview Log', icon: Mic },
               { id: 'videos', label: 'Video Edukasi', icon: Video, badge: `${videoList.length}`, badgeColor: 'purple' },
-              { id: 'finance', label: 'Keuangan & QRIS', icon: CreditCard },
+              {
+                id: 'finance',
+                label: 'Keuangan & SyPay',
+                icon: CreditCard,
+                badge: paymentSummary && paymentSummary.paidCount > 0 ? `${paymentSummary.paidCount}` : undefined,
+                badgeColor: 'emerald'
+              },
               { id: 'system', label: 'Pengaturan Server', icon: Settings },
             ].map((item) => {
               const Icon = item.icon;
@@ -1037,6 +1246,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobile
                         ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
                         : item.badgeColor === 'teal'
                         ? 'bg-teal-500/20 text-teal-300 border border-teal-500/30'
+                        : item.badgeColor === 'emerald'
+                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                         : isDark
                         ? 'bg-slate-800 text-slate-300 border border-white/10'
                         : 'bg-slate-100 text-slate-700 border border-slate-200'
@@ -2495,42 +2706,388 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onSwitchToMobile
             </div>
           )}
 
-          {/* TAB 5: FINANCE & MONETIZATION */}
+          {/* TAB 5: FINANCE & MONETIZATION (REAL-TIME SYAHAJA PAY) */}
           {adminTab === 'finance' && (
             <div className="space-y-6">
-              <div>
-                <h1 className={`text-xl sm:text-2xl font-black ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  Pendapatan & Transaksi QRIS
-                </h1>
-                <p className={`text-xs mt-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Monitoring konversi pembayaran QRIS/E-Wallet untuk Token AI Voice Interview & Tryout CAT Pro.
-                </p>
+              {/* Header & Actions */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h1 className={`text-xl sm:text-2xl font-black ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                      Keuangan & Transaksi Syahaja Pay
+                    </h1>
+                    <span
+                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                        paymentSummary?.gatewayConfigured
+                          ? isDark
+                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : isDark
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {paymentSummary?.gatewayConfigured ? 'SyPay Terhubung' : 'Cek Konfigurasi .env'}
+                    </span>
+                  </div>
+                  <p className={`text-xs mt-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Data real-time dari tabel MySQL <code>payment_transactions</code> untuk top-up kredit AI Interview via Syahaja Pay.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isLoadingPayments}
+                    onClick={fetchAdminPayments}
+                    className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                      isDark
+                        ? 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+                        : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800 shadow-sm'
+                    }`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingPayments ? 'animate-spin' : ''}`} />
+                    <span>Refresh</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={filteredAdminPayments.length === 0}
+                    onClick={handleExportPaymentsCsv}
+                    className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors ${
+                      isDark
+                        ? 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+                        : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800 shadow-sm'
+                    }`}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+
+                  <a
+                    href={`${paymentSummary?.gatewayUrl || 'https://sypay.buatdigital.id'}/dashboard/`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors"
+                  >
+                    <span>Dashboard SyPay</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className={`border rounded-2xl p-5 transition-colors ${
-                  isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
-                }`}>
-                  <span className="text-[11px] uppercase font-bold text-slate-400">Total Transaksi</span>
-                  <div className="text-2xl font-black text-emerald-500 mt-2">Rp 52.450.000</div>
-                  <span className="text-[10px] text-slate-400 mt-1 block">Dari 1,480 pembayaran sukses</span>
+              {paymentActionNotice && (
+                <div
+                  className={`p-3.5 rounded-2xl border text-xs font-semibold flex items-center justify-between gap-3 ${
+                    paymentActionNotice.type === 'success'
+                      ? isDark
+                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : isDark
+                      ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {paymentActionNotice.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
+                    )}
+                    <span>{paymentActionNotice.message}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentActionNotice(null)}
+                    className="text-slate-400 hover:text-slate-200 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* 4 Live KPI Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div
+                  className={`border rounded-2xl p-5 transition-colors ${
+                    isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                  }`}
+                >
+                  <span className="text-[11px] uppercase font-bold text-slate-400">Total Pendapatan Lunas</span>
+                  <div className="text-2xl font-black text-emerald-500 mt-2">
+                    Rp {(paymentSummary?.totalRevenuePaid || 0).toLocaleString('id-ID')}
+                  </div>
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    {paymentSummary?.paidCount || 0} lunas · {paymentSummary?.pendingCount || 0} menunggu
+                  </span>
                 </div>
 
-                <div className={`border rounded-2xl p-5 transition-colors ${
-                  isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
-                }`}>
-                  <span className="text-[11px] uppercase font-bold text-slate-400">Token AI Terjual</span>
-                  <div className="text-2xl font-black text-purple-500 mt-2">3,890 Token</div>
-                  <span className="text-[10px] text-slate-400 mt-1 block">Paket Rp 25.000 (3x sesi wawancara)</span>
+                <div
+                  className={`border rounded-2xl p-5 transition-colors ${
+                    isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                  }`}
+                >
+                  <span className="text-[11px] uppercase font-bold text-slate-400">Kredit AI Terjual</span>
+                  <div className="text-2xl font-black text-purple-500 mt-2">
+                    {(paymentSummary?.totalTokensSold || 0).toLocaleString('id-ID')} Sesi
+                  </div>
+                  <span className="text-[11px] text-slate-400 mt-1 block truncate">
+                    {paymentSummary?.topPackage ? `Terlaris: ${paymentSummary.topPackage}` : 'Belum ada penjualan lunas'}
+                  </span>
                 </div>
 
-                <div className={`border rounded-2xl p-5 transition-colors ${
-                  isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-xs'
-                }`}>
+                <div
+                  className={`border rounded-2xl p-5 transition-colors ${
+                    isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                  }`}
+                >
+                  <span className="text-[11px] uppercase font-bold text-slate-400">Pendapatan Bulan Ini</span>
+                  <div className="text-2xl font-black text-sky-500 mt-2">
+                    Rp {(paymentSummary?.monthRevenuePaid || 0).toLocaleString('id-ID')}
+                  </div>
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    Hari ini: Rp {(paymentSummary?.todayRevenuePaid || 0).toLocaleString('id-ID')} ({paymentSummary?.todayPaidCount || 0} trx)
+                  </span>
+                </div>
+
+                <div
+                  className={`border rounded-2xl p-5 transition-colors ${
+                    isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                  }`}
+                >
                   <span className="text-[11px] uppercase font-bold text-slate-400">Metode Terfavorit</span>
-                  <div className={`text-xl font-black mt-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>QRIS (GoPay/DANA/ShopeePay)</div>
-                  <span className="text-[10px] text-slate-400 mt-1 block">82% dari seluruh volume</span>
+                  <div className={`text-xl font-black mt-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                    {paymentSummary?.favoriteMethod || 'Belum Ada'}
+                  </div>
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    {paymentSummary?.favoriteMethod
+                      ? `${paymentSummary.favoriteMethodSharePct}% dari transaksi lunas`
+                      : 'Menunggu transaksi lunas pertama'}
+                  </span>
                 </div>
+              </div>
+
+              {/* Search & Filter Toolbar */}
+              <div
+                className={`border rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+                  isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                }`}
+              >
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={paymentSearch}
+                    onChange={(e) => setPaymentSearch(e.target.value)}
+                    placeholder="Cari nama peserta, asal SMK, Invoice ID, atau Ref..."
+                    className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none transition-colors ${
+                      isDark
+                        ? 'bg-slate-950 border-slate-800 text-white placeholder:text-slate-500 focus:border-blue-500'
+                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-blue-500'
+                    }`}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'ALL', label: `Semua (${paymentSummary?.totalTransactions || adminPayments.length})` },
+                      { id: 'PAID', label: `Lunas (${paymentSummary?.paidCount || 0})` },
+                      { id: 'PENDING', label: `Menunggu (${paymentSummary?.pendingCount || 0})` },
+                      { id: 'EXPIRED', label: `Kedaluwarsa (${paymentSummary?.expiredCount || 0})` },
+                      { id: 'REFUNDED', label: `Refund (${paymentSummary?.refundedCount || 0})` },
+                    ] as const
+                  ).map((st) => {
+                    const active = paymentStatusFilter === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setPaymentStatusFilter(st.id)}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-colors ${
+                          active
+                            ? 'bg-blue-600 border-blue-600 text-white'
+                            : isDark
+                            ? 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Transactions Table */}
+              <div
+                className={`border rounded-2xl overflow-hidden ${
+                  isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200 shadow-sm'
+                }`}
+              >
+                {isLoadingPayments && adminPayments.length === 0 ? (
+                  <div className="p-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-400">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+                    <span>Memuat data transaksi Syahaja Pay...</span>
+                  </div>
+                ) : filteredAdminPayments.length === 0 ? (
+                  <div className="p-10 text-center space-y-2">
+                    <CreditCard className="w-8 h-8 text-slate-400 mx-auto" />
+                    <div className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                      Belum Ada Transaksi Cocok
+                    </div>
+                    <p className="text-xs text-slate-400 max-w-md mx-auto">
+                      Saat peserta melakukan top-up kredit AI Interview melalui Syahaja Pay, setiap tagihan dan status pelunasannya otomatis tercatat di sini.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr
+                          className={`border-b text-[10px] uppercase tracking-wider font-extrabold ${
+                            isDark ? 'bg-slate-950/70 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-500'
+                          }`}
+                        >
+                          <th className="py-3 px-4">Waktu & Invoice</th>
+                          <th className="py-3 px-4">Peserta & Sekolah</th>
+                          <th className="py-3 px-4">Paket Kredit</th>
+                          <th className="py-3 px-4">Metode</th>
+                          <th className="py-3 px-4">Nominal</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4 text-right">Aksi</th>
+                        </tr>
+                      </thead>
+                      <tbody className={`divide-y ${isDark ? 'divide-slate-800/80' : 'divide-slate-100'}`}>
+                        {filteredAdminPayments.map((tx) => {
+                          const isPaid = tx.status === 'PAID';
+                          const isPending = tx.status === 'PENDING';
+                          const isRefunded = tx.status === 'REFUNDED';
+                          const isSyncing = syncingPaymentRef === tx.externalRef;
+
+                          return (
+                            <tr
+                              key={tx.externalRef}
+                              className={isDark ? 'hover:bg-slate-800/30 transition-colors' : 'hover:bg-slate-50/80 transition-colors'}
+                            >
+                              <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                                <div className={`font-mono text-[11px] font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                                  {tx.invoiceId || tx.externalRef}
+                                </div>
+                                <div className="font-mono text-[10px] text-slate-400 mt-0.5">{tx.externalRef}</div>
+                                <div className="text-[10px] text-slate-400 mt-0.5">
+                                  {tx.createdAt ? new Date(tx.createdAt).toLocaleString('id-ID') : '-'}
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4 align-top">
+                                <div className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                                  {tx.userName}
+                                </div>
+                                <div className="text-[11px] text-slate-400">{tx.userSchool}</div>
+                                <div className="text-[10px] text-slate-500 mt-0.5">{tx.userPhone}</div>
+                              </td>
+
+                              <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                                <div className={`font-bold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                                  {tx.packageName}
+                                </div>
+                                <div className="text-[11px] text-purple-500 font-semibold">
+                                  +{tx.tokensAmount} Sesi
+                                  {tx.userCurrentTokens !== null ? ` (Saldo: ${tx.userCurrentTokens})` : ''}
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                                <span
+                                  className={`font-mono text-[11px] font-bold px-2 py-1 rounded-lg border ${
+                                    isDark ? 'bg-slate-950 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  {tx.paymentMethod}
+                                </span>
+                              </td>
+
+                              <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                                <div className="font-mono font-black text-emerald-500">
+                                  Rp {tx.amount.toLocaleString('id-ID')}
+                                </div>
+                                {tx.fee > 0 && (
+                                  <div className="text-[10px] text-slate-400">
+                                    Total bayar: Rp {tx.totalAmount.toLocaleString('id-ID')}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-4 align-top whitespace-nowrap">
+                                {isPaid ? (
+                                  <div className="space-y-1">
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>{tx.tokensCredited ? 'Lunas & Terkredit' : 'Lunas'}</span>
+                                    </span>
+                                    {tx.paidAt && (
+                                      <div className="text-[10px] text-slate-400">
+                                        {new Date(tx.paidAt).toLocaleString('id-ID')}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : isPending ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                                    <Clock className="w-3 h-3" />
+                                    <span>Menunggu Bayar</span>
+                                  </span>
+                                ) : isRefunded ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-500/15 text-purple-400 border border-purple-500/30">
+                                    <span>Refunded</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-500/15 text-slate-400 border border-slate-500/30">
+                                    <span>{tx.status}</span>
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5 justify-end">
+                                  {(isPending || (isPaid && !tx.tokensCredited)) && (
+                                    <button
+                                      type="button"
+                                      disabled={isSyncing}
+                                      onClick={() => handleSyncAdminPayment(tx.externalRef)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                                    >
+                                      <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                                      <span>{isSyncing ? 'Mengecek...' : 'Cek Status'}</span>
+                                    </button>
+                                  )}
+                                  {tx.paymentUrl && isPending && (
+                                    <a
+                                      href={tx.paymentUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className={`p-1.5 rounded-lg border transition-colors ${
+                                        isDark
+                                          ? 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                                          : 'bg-white border-slate-300 text-slate-600 hover:text-slate-900'
+                                      }`}
+                                      title="Buka halaman checkout Syahaja Pay"
+                                    >
+                                      <ExternalLink className="w-3.5 h-3.5" />
+                                    </a>
+                                  )}
+                                  {isPaid && tx.tokensCredited && (
+                                    <span className="text-[11px] font-semibold text-emerald-500">Selesai</span>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}

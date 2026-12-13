@@ -2754,6 +2754,171 @@ app.post('/api/payment/syahaja-webhook', async (req, res) => {
   }
 });
 
+// Admin: Ringkasan Keuangan & Daftar Transaksi Syahaja Pay Real-Time
+app.get('/api/admin/payments', requireAdmin, async (req, res) => {
+  try {
+    const syConfig = getSyahajaConfig();
+
+    const [txRows] = await pool.query(
+      `SELECT pt.*,
+              u.name AS user_name,
+              u.school AS user_school,
+              u.major AS user_major,
+              u.phone AS user_phone,
+              u.email AS user_email,
+              u.interview_tokens AS user_current_tokens
+       FROM payment_transactions pt
+       LEFT JOIN users u ON pt.user_id = u.id
+       ORDER BY pt.created_at DESC
+       LIMIT 300`
+    );
+
+    const [aggRows] = await pool.query(
+      `SELECT
+        COUNT(*) AS totalTransactions,
+        SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END) AS paidCount,
+        SUM(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END) AS pendingCount,
+        SUM(CASE WHEN status = 'EXPIRED' THEN 1 ELSE 0 END) AS expiredCount,
+        SUM(CASE WHEN status = 'REFUNDED' THEN 1 ELSE 0 END) AS refundedCount,
+        COALESCE(SUM(CASE WHEN status = 'PAID' THEN amount ELSE 0 END), 0) AS totalRevenuePaid,
+        COALESCE(SUM(CASE WHEN status = 'PAID' THEN total_amount ELSE 0 END), 0) AS totalGrossPaid,
+        COALESCE(SUM(CASE WHEN status = 'PAID' THEN tokens_amount ELSE 0 END), 0) AS totalTokensSold,
+        SUM(CASE WHEN status = 'PAID' AND DATE(COALESCE(paid_at, created_at)) = CURDATE() THEN 1 ELSE 0 END) AS todayPaidCount,
+        COALESCE(SUM(CASE WHEN status = 'PAID' AND DATE(COALESCE(paid_at, created_at)) = CURDATE() THEN amount ELSE 0 END), 0) AS todayRevenuePaid,
+        SUM(CASE WHEN status = 'PAID' AND YEAR(COALESCE(paid_at, created_at)) = YEAR(CURDATE()) AND MONTH(COALESCE(paid_at, created_at)) = MONTH(CURDATE()) THEN 1 ELSE 0 END) AS monthPaidCount,
+        COALESCE(SUM(CASE WHEN status = 'PAID' AND YEAR(COALESCE(paid_at, created_at)) = YEAR(CURDATE()) AND MONTH(COALESCE(paid_at, created_at)) = MONTH(CURDATE()) THEN amount ELSE 0 END), 0) AS monthRevenuePaid
+       FROM payment_transactions`
+    );
+
+    const [methodRows] = await pool.query(
+      `SELECT payment_method AS method, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS revenue
+       FROM payment_transactions
+       WHERE status = 'PAID'
+       GROUP BY payment_method
+       ORDER BY cnt DESC, revenue DESC`
+    );
+
+    const [pkgRows] = await pool.query(
+      `SELECT package_name AS packageName, COUNT(*) AS cnt
+       FROM payment_transactions
+       WHERE status = 'PAID'
+       GROUP BY package_name
+       ORDER BY cnt DESC
+       LIMIT 1`
+    );
+
+    const agg = aggRows[0] || {};
+    const paidCount = Number(agg.paidCount || 0);
+    const favMethodRow = methodRows[0] || null;
+    const favoriteMethod = favMethodRow ? favMethodRow.method : null;
+    const favoriteMethodSharePct = favMethodRow && paidCount > 0
+      ? Math.round((Number(favMethodRow.cnt) / paidCount) * 100)
+      : 0;
+
+    const transactions = txRows.map((row) => ({
+      ...serializePaymentTransaction(row),
+      userName: row.user_name || 'Pengguna Terhapus',
+      userSchool: row.user_school || '-',
+      userMajor: row.user_major || '-',
+      userPhone: row.user_phone || '-',
+      userEmail: row.user_email || '-',
+      userCurrentTokens: row.user_current_tokens !== undefined && row.user_current_tokens !== null
+        ? Number(row.user_current_tokens)
+        : null
+    }));
+
+    res.json({
+      success: true,
+      summary: {
+        totalTransactions: Number(agg.totalTransactions || 0),
+        paidCount,
+        pendingCount: Number(agg.pendingCount || 0),
+        expiredCount: Number(agg.expiredCount || 0),
+        refundedCount: Number(agg.refundedCount || 0),
+        totalRevenuePaid: Number(agg.totalRevenuePaid || 0),
+        totalGrossPaid: Number(agg.totalGrossPaid || 0),
+        totalTokensSold: Number(agg.totalTokensSold || 0),
+        todayPaidCount: Number(agg.todayPaidCount || 0),
+        todayRevenuePaid: Number(agg.todayRevenuePaid || 0),
+        monthPaidCount: Number(agg.monthPaidCount || 0),
+        monthRevenuePaid: Number(agg.monthRevenuePaid || 0),
+        favoriteMethod,
+        favoriteMethodSharePct,
+        topPackage: pkgRows[0]?.packageName || null,
+        gatewayConfigured: syConfig.isConfigured,
+        gatewayUrl: syConfig.gatewayUrl
+      },
+      transactions
+    });
+  } catch (err) {
+    console.error('[Admin Payments List Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memuat data transaksi pembayaran.' });
+  }
+});
+
+// Admin: Sinkronkan Status Tagihan Tertentu ke Syahaja Pay
+app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res) => {
+  try {
+    const { externalRef } = req.params;
+    const [rows] = await pool.query(
+      'SELECT * FROM payment_transactions WHERE external_ref = ? LIMIT 1',
+      [externalRef]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Transaksi tidak ditemukan.' });
+    }
+
+    let tx = rows[0];
+    const syConfig = getSyahajaConfig();
+    let creditedNow = false;
+    let interviewTokens;
+
+    if (tx.status === 'PENDING' && tx.invoice_id && syConfig.gatewayUrl) {
+      const statusRes = await fetch(`${syConfig.gatewayUrl}/api/v1/invoices/${encodeURIComponent(tx.invoice_id)}/status`);
+      const statusBody = await statusRes.json().catch(() => ({}));
+      const upstreamStatus = String(statusBody?.data?.status || '').toUpperCase();
+
+      if (upstreamStatus === 'PAID') {
+        const fulfilled = await fulfillPaidTopUpTransaction({
+          externalRef: tx.external_ref,
+          invoiceId: tx.invoice_id,
+          paidAt: statusBody?.data?.paid_at
+        });
+        if (fulfilled.found) {
+          tx = fulfilled.transaction;
+          creditedNow = Boolean(fulfilled.creditedNow);
+          interviewTokens = fulfilled.interviewTokens;
+        }
+      } else if (upstreamStatus === 'EXPIRED' || upstreamStatus === 'REFUNDED') {
+        await pool.query(
+          'UPDATE payment_transactions SET status = ?, updated_at = NOW() WHERE id = ? AND status = ?',
+          [upstreamStatus, tx.id, 'PENDING']
+        );
+        const [refetched] = await pool.query('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1', [tx.id]);
+        if (refetched[0]) tx = refetched[0];
+      }
+    } else if (tx.status === 'PAID' && !tx.tokens_credited) {
+      const fulfilled = await fulfillPaidTopUpTransaction({ externalRef: tx.external_ref });
+      if (fulfilled.found) {
+        tx = fulfilled.transaction;
+        creditedNow = Boolean(fulfilled.creditedNow);
+        interviewTokens = fulfilled.interviewTokens;
+      }
+    }
+
+    res.json({
+      success: true,
+      status: tx.status,
+      creditedNow,
+      interviewTokens,
+      transaction: serializePaymentTransaction(tx)
+    });
+  } catch (err) {
+    console.error('[Admin Payment Sync Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal menyinkronkan status tagihan dengan Syahaja Pay.' });
+  }
+});
+
 // ----------------------------------------------------------------------------
 // 9. CHANGE PASSWORD (FROM PROFILE TAB)
 // ----------------------------------------------------------------------------
