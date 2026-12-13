@@ -3,6 +3,8 @@ import {
   Award,
   Camera,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   CreditCard,
@@ -58,6 +60,20 @@ interface CvBuilderStudioProps {
 }
 
 type EditorTab = 'template_bio' | 'summary' | 'experience' | 'skills_edu' | 'audit';
+
+const EDITOR_STEPS: ReadonlyArray<{
+  id: EditorTab;
+  stepNum: number;
+  shortLabel: string;
+  fullLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'template_bio', stepNum: 1, shortLabel: 'Desain & Bio', fullLabel: 'Desain & Biodata', icon: User },
+  { id: 'summary', stepNum: 2, shortLabel: 'Ringkasan', fullLabel: 'Ringkasan Profil', icon: Wand2 },
+  { id: 'experience', stepNum: 3, shortLabel: 'PKL / Kerja', fullLabel: 'Pengalaman & PKL', icon: Briefcase },
+  { id: 'skills_edu', stepNum: 4, shortLabel: 'Skill & Edu', fullLabel: 'Pendidikan, Skill & Hobi', icon: GraduationCap },
+  { id: 'audit', stepNum: 5, shortLabel: 'Audit HRD', fullLabel: 'Audit Kesiapan HRD', icon: Award },
+];
 
 const renderTemplateThumb = (id: CvTemplateId, accent: string, compact = false) => {
   const sizeCls = compact ? 'w-11 h-14' : 'w-14 h-[72px]';
@@ -884,42 +900,78 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* LEFT: GUIDED EDITOR (6 cols) */}
         <div className={`lg:col-span-6 space-y-4 ${mobilePane === 'preview' ? 'hidden lg:block' : 'block'}`}>
-          {/* 5 Editor Tabs */}
-          <div className={`flex items-center gap-1.5 overflow-x-auto p-1.5 rounded-2xl border no-scrollbar ${cardBg}`}>
-            {(
-              [
-                { id: 'template_bio', label: 'Template & Bio', icon: User },
-                { id: 'summary', label: 'Ringkasan', icon: Wand2 },
-                { id: 'experience', label: 'PKL / Kerja', icon: Briefcase },
-                { id: 'skills_edu', label: 'Pendidikan & Skill', icon: GraduationCap },
-                { id: 'audit', label: 'Audit HRD', icon: Award },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = activeEditorTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    sounds.playClick();
-                    setActiveEditorTab(tab.id);
-                    setAiNotice(null);
-                  }}
-                  className={`px-3 py-2 rounded-xl text-[11px] font-bold whitespace-nowrap flex items-center gap-1.5 shrink-0 transition-colors ${
-                    active
-                      ? 'bg-brand-600 text-white shadow-sm'
-                      : isDark
-                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {/* 5-Step Guided Progress Navigation (Zero Horizontal Scroll) */}
+          {(() => {
+            const activeStepIndex = Math.max(0, EDITOR_STEPS.findIndex((s) => s.id === activeEditorTab));
+            const activeStep = EDITOR_STEPS[activeStepIndex];
+            return (
+              <div className={`p-2 sm:p-2.5 rounded-2xl border space-y-2 ${cardBg}`}>
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className={`text-[11px] font-extrabold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>
+                    Langkah {activeStepIndex + 1} dari {EDITOR_STEPS.length} ·{' '}
+                    <span className="text-brand-500">{activeStep.fullLabel}</span>
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
+                    {EDITOR_STEPS.map((st, idx) => (
+                      <span
+                        key={st.id}
+                        className={`h-1.5 rounded-full transition-all ${
+                          idx <= activeStepIndex
+                            ? 'w-4 bg-brand-600'
+                            : isDark
+                            ? 'w-2.5 bg-slate-800'
+                            : 'w-2.5 bg-slate-200'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-5 gap-1 sm:gap-1.5">
+                  {EDITOR_STEPS.map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeEditorTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setActiveEditorTab(tab.id);
+                          setAiNotice(null);
+                        }}
+                        className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-xl text-center transition-all ${
+                          active
+                            ? 'bg-brand-600 text-white shadow-sm'
+                            : isDark
+                            ? 'bg-slate-950/60 text-slate-400 hover:text-white hover:bg-slate-800'
+                            : 'bg-slate-50 text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                        }`}
+                      >
+                        <div className="flex items-center justify-center gap-1">
+                          <span
+                            className={`w-4 h-4 rounded-full text-[9px] font-black flex items-center justify-center ${
+                              active
+                                ? 'bg-white/20 text-white'
+                                : isDark
+                                ? 'bg-slate-800 text-slate-300'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {tab.stepNum}
+                          </span>
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                        </div>
+                        <span className="text-[10px] sm:text-[11px] font-bold leading-tight line-clamp-1">
+                          {tab.shortLabel}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           {aiNotice && (
             <div
@@ -1904,6 +1956,75 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
               )}
             </div>
           )}
+
+          {/* Guided Step Footer Navigation */}
+          {(() => {
+            const activeStepIndex = Math.max(0, EDITOR_STEPS.findIndex((s) => s.id === activeEditorTab));
+            const prevStep = activeStepIndex > 0 ? EDITOR_STEPS[activeStepIndex - 1] : null;
+            const nextStep = activeStepIndex < EDITOR_STEPS.length - 1 ? EDITOR_STEPS[activeStepIndex + 1] : null;
+            const goToStep = (tabId: EditorTab) => {
+              sounds.playClick();
+              setActiveEditorTab(tabId);
+              setAiNotice(null);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
+            return (
+              <div className={`rounded-2xl border p-3 flex items-center justify-between gap-2 ${cardBg}`}>
+                {prevStep ? (
+                  <button
+                    type="button"
+                    onClick={() => goToStep(prevStep.id)}
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1 transition-colors ${
+                      isDark
+                        ? 'bg-slate-950 border-slate-800 text-slate-300 hover:bg-slate-800'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Sebelumnya</span>
+                  </button>
+                ) : (
+                  <div />
+                )}
+
+                {nextStep ? (
+                  <button
+                    type="button"
+                    onClick={() => goToStep(nextStep.id)}
+                    className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition-colors"
+                  >
+                    <span>Lanjut: {nextStep.shortLabel}</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setMobilePane('preview');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="lg:hidden px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Lihat Pratinjau A4</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSavingDraft}
+                      onClick={handleSaveDraft}
+                      className="hidden lg:inline-flex px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold items-center gap-1.5 shadow-sm"
+                    >
+                      {isSavingDraft ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                      <span>Simpan Draft CV</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* RIGHT: LIVE A4 PREVIEW & EXPORT (6 cols) */}
