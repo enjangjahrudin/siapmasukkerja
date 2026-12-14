@@ -58,6 +58,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useTheme } from '../../utils/theme-context';
+import { InterviewTrainingHub } from './InterviewTrainingHub';
 import { 
   getUserInterviewTokens, 
   syncDeductInterviewToken,
@@ -90,6 +91,7 @@ interface AiInterviewSimulatorProps {
   targetRole: TargetRole;
   setTargetRole: (role: TargetRole) => void;
   isAdmin?: boolean;
+  onOpenTests?: () => void;
 }
 
 interface TranscriptTurn {
@@ -115,10 +117,14 @@ export interface SavedInterviewSession {
 export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   targetRole,
   setTargetRole,
-  isAdmin
+  isAdmin,
+  onOpenTests
 }) => {
   const { isDark } = useTheme();
   const activeUser = getActiveSession();
+
+  // Page Mode: Training Hub (default) vs Simulator Room
+  const [interviewPageMode, setInterviewPageMode] = useState<'hub' | 'simulator'>('hub');
 
   // Recruiter Persona for chosen target role
   const persona: RecruiterPersonaInfo = recruiterPersonas[targetRole] || recruiterPersonas.operator;
@@ -151,6 +157,8 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
   // Tokens / Credit System State
   const [tokenBalance, setTokenBalance] = useState<number>(() => getUserInterviewTokens());
+  const [isStartingCall, setIsStartingCall] = useState<boolean>(false);
+  const isStartingCallRef = useRef<boolean>(false);
   const [isTopUpModalOpen, setIsTopUpModalOpen] = useState<boolean>(false);
   const [selectedTopUpPackage, setSelectedTopUpPackage] = useState<string>('pkg_popular');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>('QRIS');
@@ -671,52 +679,60 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
   // Start interview call session
   const handleStartCall = async () => {
+    if (isStartingCallRef.current) return;
     if (tokenBalance <= 0) {
       sounds.playWrong();
       setIsTopUpModalOpen(true);
       return;
     }
 
-    const deductRes = await syncDeductInterviewToken(activeUser?.id);
-    if (!deductRes.success) {
+    isStartingCallRef.current = true;
+    setIsStartingCall(true);
+    try {
+      const deductRes = await syncDeductInterviewToken(activeUser?.id);
+      if (!deductRes.success) {
+        setTokenBalance(deductRes.tokens);
+        sounds.playWrong();
+        setIsTopUpModalOpen(true);
+        return;
+      }
       setTokenBalance(deductRes.tokens);
-      sounds.playWrong();
-      setIsTopUpModalOpen(true);
-      return;
+
+      sounds.playBeep();
+      isEvaluatingRef.current = false;
+      isSubmittingRef.current = false;
+      setIsEvaluatingPostCall(false);
+      const freshAgenda = getInterviewAgenda(targetRole, interviewMode);
+      setSessionAgenda(freshAgenda);
+      setActiveAiEngine(null);
+      setSessionState('interviewing');
+      setTurnCount(1);
+      setTopicIndex(0);
+      setProbingCount(0);
+      setIsProbingTurn(false);
+      setUserInputText('');
+      setTranscriptHistory([]);
+      setAiEvaluation(null);
+
+      const initialGreeting = getPersonalizedGreeting(persona, activeUser?.name, interviewMode, interviewerStyle);
+      setLatestAiDialogue(initialGreeting);
+
+      const initialTurn: TranscriptTurn = {
+        id: `turn-ai-0`,
+        speaker: persona.name,
+        role: 'assistant',
+        text: initialGreeting,
+        timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+      };
+      setTranscriptHistory([initialTurn]);
+
+      setTimeout(() => {
+        speakText(initialGreeting);
+      }, 500);
+    } finally {
+      isStartingCallRef.current = false;
+      setIsStartingCall(false);
     }
-    setTokenBalance(deductRes.tokens);
-
-    sounds.playBeep();
-    isEvaluatingRef.current = false;
-    isSubmittingRef.current = false;
-    setIsEvaluatingPostCall(false);
-    const freshAgenda = getInterviewAgenda(targetRole, interviewMode);
-    setSessionAgenda(freshAgenda);
-    setActiveAiEngine(null);
-    setSessionState('interviewing');
-    setTurnCount(1);
-    setTopicIndex(0);
-    setProbingCount(0);
-    setIsProbingTurn(false);
-    setUserInputText('');
-    setTranscriptHistory([]);
-    setAiEvaluation(null);
-
-    const initialGreeting = getPersonalizedGreeting(persona, activeUser?.name, interviewMode, interviewerStyle);
-    setLatestAiDialogue(initialGreeting);
-
-    const initialTurn: TranscriptTurn = {
-      id: `turn-ai-0`,
-      speaker: persona.name,
-      role: 'assistant',
-      text: initialGreeting,
-      timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
-    };
-    setTranscriptHistory([initialTurn]);
-
-    setTimeout(() => {
-      speakText(initialGreeting);
-    }, 500);
   };
 
   // Candidate finished speaking turn -> submit to AI HRD
@@ -1048,11 +1064,61 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
   const formatIdr = (num: number) => `Rp ${Number(num || 0).toLocaleString('id-ID')}`;
 
   return (
-    <div className={`w-full max-w-4xl mx-auto space-y-3 select-none transition-colors ${
-      isDark ? 'text-white' : 'text-slate-900'
-    }`}>
-      
-      {/* Top Banner & Token Balance Bar */}
+    <div className={`w-full mx-auto space-y-3 select-none transition-colors ${
+      interviewPageMode === 'hub' && sessionState === 'idle' ? 'max-w-6xl' : 'max-w-4xl'
+    } ${isDark ? 'text-white' : 'text-slate-900'}`}>
+
+      {sessionState === 'idle' && interviewPageMode === 'hub' ? (
+        <InterviewTrainingHub
+          activeUser={activeUser}
+          targetRole={targetRole}
+          isAdmin={Boolean(isAdmin)}
+          tokenBalance={tokenBalance}
+          sessions={interviewSessions}
+          onStartSimulation={() => {
+            setInterviewPageMode('simulator');
+            setActiveSetupTab('setup');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onOpenTopUp={() => setIsTopUpModalOpen(true)}
+          onOpenHistory={() => {
+            setInterviewPageMode('simulator');
+            setActiveSetupTab('history');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onReviewSession={(s) => {
+            const matched = interviewSessions.find((item) => item.id === s.id);
+            if (matched) {
+              setInterviewPageMode('simulator');
+              handleOpenHistorySession(matched);
+            }
+          }}
+          onOpenTests={onOpenTests}
+        />
+      ) : (
+        <>
+          {sessionState === 'idle' && (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setInterviewPageMode('hub');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className={`px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors ${
+                  isDark
+                    ? 'bg-slate-900 border-slate-800 text-slate-300 hover:bg-slate-800 hover:text-white'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs'
+                }`}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali ke Modul Pelatihan Interview</span>
+              </button>
+            </div>
+          )}
+
+          {/* Top Banner & Token Balance Bar */}
       <div className={`border rounded-3xl p-4 sm:p-5 shadow-xs relative overflow-hidden transition-colors ${
         isDark 
           ? 'bg-gradient-to-r from-purple-950 via-slate-900 to-indigo-950 border-purple-900/60' 
@@ -1318,11 +1384,22 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
 
               {/* Start Call CTA Button */}
               <button
+                type="button"
+                disabled={isStartingCall}
                 onClick={handleStartCall}
-                className="w-full py-4 bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-700 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-sm rounded-2xl shadow-lg shadow-purple-600/30 flex items-center justify-center gap-2.5 transition-all transform active:scale-98"
+                className="w-full py-4 bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-700 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-black text-sm rounded-2xl shadow-lg shadow-purple-600/30 flex items-center justify-center gap-2.5 transition-all transform active:scale-98"
               >
-                <PhoneCall className="w-5 h-5 fill-current animate-bounce" />
-                <span>Mulai Panggilan Voice Call dengan {persona.name} (1 Kredit)</span>
+                {isStartingCall ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                    <span>Memverifikasi Kredit &amp; Menyambungkan...</span>
+                  </>
+                ) : (
+                  <>
+                    <PhoneCall className="w-5 h-5 fill-current animate-bounce" />
+                    <span>Mulai Panggilan Voice Call dengan {persona.name} (1 Kredit)</span>
+                  </>
+                )}
               </button>
             </div>
           )}
@@ -2149,6 +2226,8 @@ export const AiInterviewSimulator: React.FC<AiInterviewSimulatorProps> = ({
           </div>
 
         </div>
+      )}
+        </>
       )}
 
       {/* =================================================================== */}

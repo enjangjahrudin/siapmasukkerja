@@ -181,7 +181,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                   <span className={`text-[9px] font-black uppercase px-2 py-0.2 rounded-md ${
                     isCvPro ? 'bg-emerald-100 text-emerald-700' : 'bg-brand-100 text-brand-700'
                   }`}>
-                    {isCvPro ? 'CV Pro Aktif' : 'Preview Gratis · Pro Rp 15rb'}
+                    {isCvPro ? 'CV Pro Aktif' : 'Preview Gratis · Pro Rp 10rb'}
                   </span>
                   <span className="text-[10px] text-slate-400 font-semibold">ATS & HRD</span>
                 </div>

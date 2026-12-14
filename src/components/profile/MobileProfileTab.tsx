@@ -920,7 +920,7 @@ export const MobileProfileTab: React.FC<MobileProfileTabProps> = ({
                     ? 'bg-emerald-500/15 text-emerald-500'
                     : 'bg-brand-500/15 text-brand-500'
                 }`}>
-                  {activeUser?.isAdmin || activeUser?.cvProUnlocked ? 'CV Pro Aktif' : 'Pro Rp 15rb'}
+                  {activeUser?.isAdmin || activeUser?.cvProUnlocked ? 'CV Pro Aktif' : 'Pro Rp 10rb'}
                 </span>
               </div>
               <p className={`text-[11px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>

@@ -799,6 +799,24 @@ try {
         }
       } catch (e) {}
 
+      // Migration for AI Interview Certificate Unlock & Training Module Progress
+      try {
+        const [colCert] = await pool.query("SHOW COLUMNS FROM users LIKE 'interview_cert_unlocked'");
+        if (colCert.length === 0) {
+          await pool.query("ALTER TABLE users ADD COLUMN interview_cert_unlocked BOOLEAN NOT NULL DEFAULT FALSE");
+          await pool.query("UPDATE users SET interview_cert_unlocked = TRUE WHERE is_admin = TRUE");
+          console.log("[MySQL Schema] Successfully added column interview_cert_unlocked to users table");
+        }
+      } catch (e) {}
+
+      try {
+        const [colProg] = await pool.query("SHOW COLUMNS FROM users LIKE 'interview_training_progress'");
+        if (colProg.length === 0) {
+          await pool.query("ALTER TABLE users ADD COLUMN interview_training_progress LONGTEXT NULL");
+          console.log("[MySQL Schema] Successfully added column interview_training_progress to users table");
+        }
+      } catch (e) {}
+
       await pool.query(`
         CREATE TABLE IF NOT EXISTS user_cv_profiles (
           user_id VARCHAR(64) NOT NULL PRIMARY KEY,
@@ -1535,6 +1553,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
         interviewRubric: scores.interviewRubric,
         interviewTokens: user.interview_tokens !== undefined && user.interview_tokens !== null ? user.interview_tokens : (user.is_admin ? 99 : 1),
         cvProUnlocked: Boolean(user.cv_pro_unlocked || user.is_admin),
+        interviewCertUnlocked: Boolean(user.interview_cert_unlocked || user.is_admin),
         createdAt: user.created_at,
         isAdmin: Boolean(user.is_admin),
         streakDays: user.streak_days !== undefined && user.streak_days !== null ? user.streak_days : 3,
@@ -1558,7 +1577,7 @@ const handleGetCandidates = async (req, res) => {
     const [users] = await pool.query(`
       SELECT 
         u.id, u.name, u.phone, u.email, u.school, u.npsn, u.major, u.gender, u.height, u.weight, u.avatar_url, u.address,
-        u.target_role, u.target_company, u.overall_status, u.is_admin, u.interview_tokens, u.cv_pro_unlocked, u.created_at, u.last_active,
+        u.target_role, u.target_company, u.overall_status, u.is_admin, u.interview_tokens, u.cv_pro_unlocked, u.interview_cert_unlocked, u.created_at, u.last_active,
         COUNT(ts.id) as completed_tests_count
       FROM users u
       LEFT JOIN test_scores ts ON u.id = ts.user_id
@@ -1604,6 +1623,7 @@ const handleGetCandidates = async (req, res) => {
         interviewRubric: scores.interviewRubric,
         interviewTokens: u.interview_tokens !== undefined && u.interview_tokens !== null ? u.interview_tokens : (u.is_admin ? 99 : 1),
         cvProUnlocked: Boolean(u.cv_pro_unlocked || u.is_admin),
+        interviewCertUnlocked: Boolean(u.interview_cert_unlocked || u.is_admin),
         createdAt: u.created_at,
         lastActive: u.last_active ? new Date(u.last_active).toLocaleString('id-ID') : 'Baru saja',
         isAdmin: Boolean(u.is_admin)
@@ -1721,6 +1741,7 @@ const handleCandidateReport = async (req, res) => {
       interviewRubric: scores.interviewRubric,
       interviewTokens: u.interview_tokens !== undefined && u.interview_tokens !== null ? u.interview_tokens : (u.is_admin ? 99 : 1),
       cvProUnlocked: Boolean(u.cv_pro_unlocked || u.is_admin),
+      interviewCertUnlocked: Boolean(u.interview_cert_unlocked || u.is_admin),
       createdAt: u.created_at,
       lastActive: u.last_active ? new Date(u.last_active).toLocaleString('id-ID') : 'Baru saja',
       isAdmin: Boolean(u.is_admin),
@@ -2332,14 +2353,25 @@ const CV_PRO_PACKAGE = {
   id: 'pkg_cv_pro',
   productType: 'cv_pro',
   tokens: 0,
-  amount: 15000,
+  amount: 10000,
   badge: 'Akses Permanen',
   title: 'CV Builder Pro HRD-Ready',
   desc: '18 Template HRD & Kreatif (11 Kreatif QR + ATS/Modern/BUMN), AI Writer HRD & Unduh PDF HD tanpa batas',
   isPopular: true
 };
 
-const ALL_PAYMENT_PACKAGES = [...INTERVIEW_TOPUP_PACKAGES, CV_PRO_PACKAGE];
+const INTERVIEW_CERT_PACKAGE = {
+  id: 'pkg_interview_cert',
+  productType: 'interview_cert',
+  tokens: 0,
+  amount: 10000,
+  badge: 'Sertifikat Resmi',
+  title: 'Sertifikat Kelulusan AI Interview',
+  desc: 'Unduh PDF Sertifikat Resmi AI Interview HD tanpa watermark dengan QR verifikasi & nomor registrasi',
+  isPopular: false
+};
+
+const ALL_PAYMENT_PACKAGES = [...INTERVIEW_TOPUP_PACKAGES, CV_PRO_PACKAGE, INTERVIEW_CERT_PACKAGE];
 
 const SYAHAJA_ALLOWED_METHODS = ['QRIS', 'VA_BCA', 'VA_BRI', 'VA_MANDIRI', 'VA_BNI', 'VA_PERMATA'];
 
@@ -2440,7 +2472,7 @@ async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = nul
 
     const tx = rows[0];
     if (tx.tokens_credited) {
-      const [uRows] = await conn.query('SELECT interview_tokens, cv_pro_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+      const [uRows] = await conn.query('SELECT interview_tokens, cv_pro_unlocked, interview_cert_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
       await conn.commit();
       return {
         found: true,
@@ -2448,7 +2480,8 @@ async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = nul
         creditedNow: false,
         transaction: tx,
         interviewTokens: uRows[0]?.interview_tokens ?? 0,
-        cvProUnlocked: Boolean(uRows[0]?.cv_pro_unlocked || uRows[0]?.is_admin)
+        cvProUnlocked: Boolean(uRows[0]?.cv_pro_unlocked || uRows[0]?.is_admin),
+        interviewCertUnlocked: Boolean(uRows[0]?.interview_cert_unlocked || uRows[0]?.is_admin)
       };
     }
 
@@ -2466,6 +2499,11 @@ async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = nul
           'UPDATE users SET cv_pro_unlocked = TRUE, last_active = NOW() WHERE id = ?',
           [tx.user_id]
         );
+      } else if (tx.package_id === 'pkg_interview_cert') {
+        await conn.query(
+          'UPDATE users SET interview_cert_unlocked = TRUE, last_active = NOW() WHERE id = ?',
+          [tx.user_id]
+        );
       } else {
         await conn.query(
           'UPDATE users SET interview_tokens = COALESCE(interview_tokens, 0) + ?, last_active = NOW() WHERE id = ?',
@@ -2475,7 +2513,7 @@ async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = nul
     }
 
     const [updatedTxRows] = await conn.query('SELECT * FROM payment_transactions WHERE id = ? LIMIT 1', [tx.id]);
-    const [userRows] = await conn.query('SELECT interview_tokens, cv_pro_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+    const [userRows] = await conn.query('SELECT interview_tokens, cv_pro_unlocked, interview_cert_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
 
     await conn.commit();
     return {
@@ -2484,7 +2522,8 @@ async function fulfillPaidTopUpTransaction({ externalRef = null, invoiceId = nul
       creditedNow: txUpdate.affectedRows === 1,
       transaction: updatedTxRows[0] || tx,
       interviewTokens: userRows[0]?.interview_tokens ?? 0,
-      cvProUnlocked: Boolean(userRows[0]?.cv_pro_unlocked || userRows[0]?.is_admin)
+      cvProUnlocked: Boolean(userRows[0]?.cv_pro_unlocked || userRows[0]?.is_admin),
+      interviewCertUnlocked: Boolean(userRows[0]?.interview_cert_unlocked || userRows[0]?.is_admin)
     };
   } catch (err) {
     try { await conn.rollback(); } catch (_) {}
@@ -2521,7 +2560,8 @@ app.get('/api/payment/packages', (req, res) => {
     gatewayConfigured: syConfig.isConfigured,
     allowedMethods: SYAHAJA_ALLOWED_METHODS,
     packages: INTERVIEW_TOPUP_PACKAGES,
-    cvProPackage: CV_PRO_PACKAGE
+    cvProPackage: CV_PRO_PACKAGE,
+    interviewCertPackage: INTERVIEW_CERT_PACKAGE
   });
 });
 
@@ -2552,7 +2592,7 @@ app.post('/api/payment/topup/create', paymentCreateLimiter, async (req, res) => 
     }
 
     const [userRows] = await pool.query(
-      'SELECT id, name, email, phone, is_admin, cv_pro_unlocked FROM users WHERE id = ? LIMIT 1',
+      'SELECT id, name, email, phone, is_admin, cv_pro_unlocked, interview_cert_unlocked FROM users WHERE id = ? LIMIT 1',
       [userId]
     );
     if (userRows.length === 0) {
@@ -2569,12 +2609,25 @@ app.post('/api/payment/topup/create', paymentCreateLimiter, async (req, res) => 
       });
     }
 
+    if (pkg.id === 'pkg_interview_cert' && (user.interview_cert_unlocked || user.is_admin)) {
+      return res.json({
+        success: true,
+        alreadyUnlocked: true,
+        interviewCertUnlocked: true,
+        message: 'Akses unduh Sertifikat AI Interview sudah aktif di akun Anda.'
+      });
+    }
+
     const isCvPro = pkg.id === 'pkg_cv_pro';
-    const externalRef = `${isCvPro ? 'SIAPKERJA-CVPRO' : 'SIAPKERJA-TOPUP'}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const isInterviewCert = pkg.id === 'pkg_interview_cert';
+    const refPrefix = isCvPro ? 'SIAPKERJA-CVPRO' : isInterviewCert ? 'SIAPKERJA-CERT' : 'SIAPKERJA-TOPUP';
+    const externalRef = `${refPrefix}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const invoicePayload = {
       external_ref: externalRef,
       title: isCvPro
         ? 'Aktivasi CV Builder Pro HRD-Ready (Akses Permanen)'
+        : isInterviewCert
+        ? 'Sertifikat Kelulusan AI Interview (SMK Siap Masuk Kerja)'
         : `Top Up ${pkg.tokens} Kredit AI Interview (${pkg.badge})`,
       amount: pkg.amount,
       payment_method: methodUpper,
@@ -2584,6 +2637,8 @@ app.post('/api/payment/topup/create', paymentCreateLimiter, async (req, res) => 
       callback_url: `${syConfig.appPublicUrl}/api/payment/syahaja-webhook`,
       redirect_url: isCvPro
         ? `${syConfig.appPublicUrl}/?tab=cv-builder&cv_pay_ref=${externalRef}`
+        : isInterviewCert
+        ? `${syConfig.appPublicUrl}/?tab=interview&cert_pay_ref=${externalRef}`
         : `${syConfig.appPublicUrl}/?tab=interview&topup_ref=${externalRef}`
     };
 
@@ -2720,13 +2775,14 @@ app.get('/api/payment/status/:externalRef', async (req, res) => {
       if (fulfilled.found) tx = fulfilled.transaction;
     }
 
-    const [uRows] = await pool.query('SELECT interview_tokens, cv_pro_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
+    const [uRows] = await pool.query('SELECT interview_tokens, cv_pro_unlocked, interview_cert_unlocked, is_admin FROM users WHERE id = ? LIMIT 1', [tx.user_id]);
     res.json({
       success: true,
       status: tx.status,
       tokensCredited: Boolean(tx.tokens_credited),
       interviewTokens: uRows[0]?.interview_tokens ?? undefined,
       cvProUnlocked: Boolean(uRows[0]?.cv_pro_unlocked || uRows[0]?.is_admin),
+      interviewCertUnlocked: Boolean(uRows[0]?.interview_cert_unlocked || uRows[0]?.is_admin),
       transaction: serializePaymentTransaction(tx)
     });
   } catch (err) {
@@ -2806,6 +2862,11 @@ app.post('/api/payment/syahaja-webhook', async (req, res) => {
               if (tx.package_id === 'pkg_cv_pro') {
                 await conn.query(
                   'UPDATE users SET cv_pro_unlocked = CASE WHEN is_admin = TRUE THEN TRUE ELSE FALSE END, last_active = NOW() WHERE id = ?',
+                  [tx.user_id]
+                );
+              } else if (tx.package_id === 'pkg_interview_cert') {
+                await conn.query(
+                  'UPDATE users SET interview_cert_unlocked = CASE WHEN is_admin = TRUE THEN TRUE ELSE FALSE END, last_active = NOW() WHERE id = ?',
                   [tx.user_id]
                 );
               } else {
@@ -2952,6 +3013,7 @@ app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res)
     let creditedNow = false;
     let interviewTokens;
     let cvProUnlocked;
+    let interviewCertUnlocked;
 
     if (tx.status === 'PENDING' && tx.invoice_id && syConfig.gatewayUrl) {
       const statusRes = await fetch(`${syConfig.gatewayUrl}/api/v1/invoices/${encodeURIComponent(tx.invoice_id)}/status`);
@@ -2969,6 +3031,7 @@ app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res)
           creditedNow = Boolean(fulfilled.creditedNow);
           interviewTokens = fulfilled.interviewTokens;
           cvProUnlocked = fulfilled.cvProUnlocked;
+          interviewCertUnlocked = fulfilled.interviewCertUnlocked;
         }
       } else if (upstreamStatus === 'EXPIRED' || upstreamStatus === 'REFUNDED') {
         await pool.query(
@@ -2985,6 +3048,7 @@ app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res)
         creditedNow = Boolean(fulfilled.creditedNow);
         interviewTokens = fulfilled.interviewTokens;
         cvProUnlocked = fulfilled.cvProUnlocked;
+        interviewCertUnlocked = fulfilled.interviewCertUnlocked;
       }
     }
 
@@ -2994,6 +3058,7 @@ app.post('/api/admin/payments/:externalRef/sync', requireAdmin, async (req, res)
       creditedNow,
       interviewTokens,
       cvProUnlocked,
+      interviewCertUnlocked,
       transaction: serializePaymentTransaction(tx)
     });
   } catch (err) {
@@ -3065,6 +3130,74 @@ app.put('/api/cv/:userId', async (req, res) => {
   } catch (err) {
     console.error('[Save CV Profile Error]', err);
     res.status(500).json({ success: false, message: 'Gagal menyimpan draft CV.' });
+  }
+});
+
+// ============================================================================
+// 8E. MODUL PELATIHAN INTERVIEW & STATUS SERTIFIKAT (MYSQL BACKED)
+// ============================================================================
+app.get('/api/interview/training/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const [uRows] = await pool.query(
+      'SELECT id, is_admin, interview_cert_unlocked, interview_training_progress FROM users WHERE id = ? LIMIT 1',
+      [userId]
+    );
+    if (uRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+    const u = uRows[0];
+    let completedLessonIds = [];
+    if (u.interview_training_progress) {
+      try {
+        const parsed = typeof u.interview_training_progress === 'string'
+          ? JSON.parse(u.interview_training_progress)
+          : u.interview_training_progress;
+        if (Array.isArray(parsed)) {
+          completedLessonIds = parsed.filter(id => typeof id === 'string').slice(0, 50);
+        }
+      } catch (_) {}
+    }
+
+    res.json({
+      success: true,
+      completedLessonIds,
+      interviewCertUnlocked: Boolean(u.interview_cert_unlocked || u.is_admin)
+    });
+  } catch (err) {
+    console.error('[Get Interview Training Progress Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memuat progres modul pelatihan interview.' });
+  }
+});
+
+app.post('/api/interview/training/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { completedLessonIds } = req.body || {};
+    if (!Array.isArray(completedLessonIds)) {
+      return res.status(400).json({ success: false, message: 'completedLessonIds harus berupa array.' });
+    }
+
+    const sanitized = Array.from(
+      new Set(
+        completedLessonIds
+          .filter(id => typeof id === 'string' && id.trim().length > 0)
+          .map(id => id.trim().slice(0, 64))
+      )
+    ).slice(0, 50);
+
+    const [updateRes] = await pool.query(
+      'UPDATE users SET interview_training_progress = ?, last_active = NOW() WHERE id = ?',
+      [JSON.stringify(sanitized), userId]
+    );
+    if (updateRes.affectedRows === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+
+    res.json({ success: true, completedLessonIds: sanitized });
+  } catch (err) {
+    console.error('[Save Interview Training Progress Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal menyimpan progres modul pelatihan interview.' });
   }
 });
 

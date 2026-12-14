@@ -785,7 +785,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                 }`}
               >
                 {isCvPro ? <ShieldCheck className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
-                <span>{isCvPro ? 'CV Pro Aktif Permanen' : 'Mode Preview · Pro Rp 15.000'}</span>
+                <span>{isCvPro ? 'CV Pro Aktif Permanen' : 'Mode Preview · Pro Rp 10.000'}</span>
               </span>
               {isLoadingProfile && (
                 <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
@@ -804,7 +804,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
               Pembuat CV Profesional HRD-Ready
             </h1>
             <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Isi data & cek pratinjau A4 gratis, lalu aktifkan <strong>CV Pro (Rp 15.000 sekali bayar)</strong> untuk AI Writer HRD & unduh PDF HD tanpa watermark.
+              Isi data & cek pratinjau A4 gratis, lalu aktifkan <strong>CV Pro (Rp 10.000 sekali bayar)</strong> untuk AI Writer HRD & unduh PDF HD tanpa watermark.
             </p>
           </div>
 
@@ -2070,7 +2070,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                 className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
               >
                 <Lock className="w-3.5 h-3.5" />
-                <span>Unduh PDF Tanpa Watermark · Rp 15.000</span>
+                <span>Unduh PDF Tanpa Watermark · Rp 10.000</span>
               </button>
             )}
           </div>
@@ -2199,7 +2199,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
             <div className="rounded-2xl border border-brand-500/30 bg-slate-900 text-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="text-xs font-extrabold text-sky-400 uppercase tracking-wider">
-                  Aktifkan CV Builder Pro — Sekali Bayar Rp 15.000
+                  Aktifkan CV Builder Pro — Sekali Bayar Rp 10.000
                 </div>
                 <p className="text-xs text-slate-300 mt-0.5">
                   Hapus watermark, buka 18 template HRD & Kreatif, AI Writer otomatis & bebas edit/unduh PDF selamanya.
@@ -2221,7 +2221,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
       </div>
 
       {/* =================================================================== */}
-      {/* SYAHAJA PAY CHECKOUT MODAL (CV PRO RP 15.000 SEKALI BAYAR)           */}
+      {/* SYAHAJA PAY CHECKOUT MODAL (CV PRO RP 10.000 SEKALI BAYAR)           */}
       {/* =================================================================== */}
       {isPayModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
@@ -2409,7 +2409,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-black">Paket CV Builder Pro</span>
-                    <span className="font-mono text-base font-black text-amber-500">Rp 15.000</span>
+                    <span className="font-mono text-base font-black text-amber-500">Rp 10.000</span>
                   </div>
                   <ul className={`text-xs space-y-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                     <li className="flex items-center gap-1.5">
@@ -2471,7 +2471,7 @@ export const CvBuilderStudio: React.FC<CvBuilderStudioProps> = ({ isAdmin = fals
                   ) : (
                     <>
                       <CreditCard className="w-4 h-4" />
-                      <span>Bayar Rp 15.000 via Syahaja Pay</span>
+                      <span>Bayar Rp 10.000 via Syahaja Pay</span>
                     </>
                   )}
                 </button>

@@ -80,8 +80,9 @@ export const App: React.FC = () => {
       const tabParam = params.get('tab');
       const topupRef = params.get('topup_ref');
       const cvPayRef = params.get('cv_pay_ref');
+      const certPayRef = params.get('cert_pay_ref');
 
-      if (!tabParam && !topupRef && !cvPayRef) return;
+      if (!tabParam && !topupRef && !cvPayRef && !certPayRef) return;
 
       if (topupRef) {
         sessionStorage.setItem('siapkerja_pending_topup_ref', topupRef);
@@ -89,13 +90,16 @@ export const App: React.FC = () => {
       if (cvPayRef) {
         sessionStorage.setItem('siapkerja_pending_cv_ref', cvPayRef);
       }
+      if (certPayRef) {
+        sessionStorage.setItem('siapkerja_pending_cert_ref', certPayRef);
+      }
 
       const session = getActiveSession();
       if (session) {
         if (tabParam === 'cv-builder' || cvPayRef) {
           setAppScreen('main');
           setActiveSubView('cv-builder');
-        } else if (tabParam === 'interview' || topupRef) {
+        } else if (tabParam === 'interview' || topupRef || certPayRef) {
           setAppScreen('main');
           setActiveNavTab('interview');
           setActiveSubView(null);
@@ -444,6 +448,7 @@ export const App: React.FC = () => {
                     <AiInterviewSimulator 
                       targetRole={userTargetRole} 
                       isAdmin={Boolean(currentUser?.isAdmin)}
+                      onOpenTests={() => setActiveNavTab('tests')}
                       setTargetRole={(r) => {
                         if (currentUser) {
                           updateActiveUserScore({ targetRole: r });

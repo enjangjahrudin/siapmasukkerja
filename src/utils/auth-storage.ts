@@ -41,6 +41,7 @@ export interface RegisteredUser {
   interviewRubric?: { starScore?: number; vocalScore?: number; ethicsScore?: number; jobFitScore?: number; [key: string]: any };
   interviewTokens?: number; // Saldo Kredit / Token Simulasi AI Interview
   cvProUnlocked?: boolean; // Status akses permanen CV Builder Pro HRD-Ready
+  interviewCertUnlocked?: boolean; // Status akses unduh Sertifikat Resmi AI Interview
   averageAccuracy?: number;
   passingPrediction?: number;
   overallStatus: 'Lolos Unggul' | 'Lolos Standar' | 'Perlu Latihan';
@@ -1100,6 +1101,7 @@ export const createSyPayTopUpInvoice = async (params: {
   success: boolean;
   alreadyUnlocked?: boolean;
   cvProUnlocked?: boolean;
+  interviewCertUnlocked?: boolean;
   transaction?: SyPayTransaction;
   message?: string;
 }> => {
@@ -1114,11 +1116,15 @@ export const createSyPayTopUpInvoice = async (params: {
       if (data.cvProUnlocked === true) {
         applySyncedCvProStatus(true, params.userId);
       }
+      if (data.interviewCertUnlocked === true) {
+        applySyncedInterviewCertStatus(true, params.userId);
+      }
       if (data.transaction || data.alreadyUnlocked) {
         return {
           success: true,
           alreadyUnlocked: Boolean(data.alreadyUnlocked),
           cvProUnlocked: Boolean(data.cvProUnlocked),
+          interviewCertUnlocked: Boolean(data.interviewCertUnlocked),
           transaction: data.transaction as SyPayTransaction | undefined,
           message: data.message
         };
@@ -1136,28 +1142,42 @@ export const createSyPayTopUpInvoice = async (params: {
   }
 };
 
-/**
- * Sync & broadcast CV Builder Pro unlock state in local session
- */
-export const applySyncedCvProStatus = (unlocked: boolean, userId?: string): boolean => {
+const applySyncedUserFlag = (
+  field: 'cvProUnlocked' | 'interviewCertUnlocked',
+  storagePrefix: string,
+  unlocked: boolean,
+  userId?: string
+): boolean => {
   const user = getActiveSession();
   if (user && (!userId || user.id === userId)) {
-    user.cvProUnlocked = unlocked;
+    user[field] = unlocked;
     saveUser(user);
     setActiveSession(user);
   }
   const uid = userId || user?.id || 'guest';
   try {
-    localStorage.setItem('siapkerja_cv_pro_' + uid, unlocked ? '1' : '0');
+    localStorage.setItem(storagePrefix + uid, unlocked ? '1' : '0');
   } catch (_) {}
   if (typeof window !== 'undefined' && user) {
-    window.dispatchEvent(new CustomEvent('siapkerja_user_updated', { detail: { ...user, cvProUnlocked: unlocked } }));
+    window.dispatchEvent(new CustomEvent('siapkerja_user_updated', { detail: { ...user, [field]: unlocked } }));
   }
   return unlocked;
 };
 
 /**
- * Check Syahaja Pay transaction status & sync credited token balance / CV Pro unlock
+ * Sync & broadcast CV Builder Pro unlock state in local session
+ */
+export const applySyncedCvProStatus = (unlocked: boolean, userId?: string): boolean =>
+  applySyncedUserFlag('cvProUnlocked', 'siapkerja_cv_pro_', unlocked, userId);
+
+/**
+ * Sync & broadcast AI Interview Certificate unlock state in local session
+ */
+export const applySyncedInterviewCertStatus = (unlocked: boolean, userId?: string): boolean =>
+  applySyncedUserFlag('interviewCertUnlocked', 'siapkerja_interview_cert_', unlocked, userId);
+
+/**
+ * Check Syahaja Pay transaction status & sync credited token balance / CV Pro / Certificate unlock
  */
 export const checkSyPayTopUpStatus = async (
   externalRef: string,
@@ -1168,6 +1188,7 @@ export const checkSyPayTopUpStatus = async (
   tokensCredited?: boolean;
   interviewTokens?: number;
   cvProUnlocked?: boolean;
+  interviewCertUnlocked?: boolean;
   transaction?: SyPayTransaction;
   message?: string;
 }> => {
@@ -1182,12 +1203,16 @@ export const checkSyPayTopUpStatus = async (
       if (typeof data.cvProUnlocked === 'boolean') {
         applySyncedCvProStatus(data.cvProUnlocked, userId);
       }
+      if (typeof data.interviewCertUnlocked === 'boolean') {
+        applySyncedInterviewCertStatus(data.interviewCertUnlocked, userId);
+      }
       return {
         success: true,
         status: data.status,
         tokensCredited: Boolean(data.tokensCredited),
         interviewTokens: data.interviewTokens,
         cvProUnlocked: typeof data.cvProUnlocked === 'boolean' ? data.cvProUnlocked : undefined,
+        interviewCertUnlocked: typeof data.interviewCertUnlocked === 'boolean' ? data.interviewCertUnlocked : undefined,
         transaction: data.transaction as SyPayTransaction | undefined
       };
     }
@@ -1291,6 +1316,88 @@ export const saveUserCvProfile = async (
   } catch (_) {
     return { success: false, message: 'Draft tersimpan lokal (offline).' };
   }
+};
+
+/**
+ * Fetch AI Interview Training progress & certificate unlock status from MySQL + localStorage cache
+ */
+export const fetchInterviewTrainingProgress = async (
+  userId: string
+): Promise<{ success: boolean; completedLessonIds: string[]; interviewCertUnlocked: boolean }> => {
+  const cachedCert = (() => {
+    const u = getActiveSession();
+    if (u?.isAdmin || u?.interviewCertUnlocked) return true;
+    try {
+      return localStorage.getItem('siapkerja_interview_cert_' + userId) === '1';
+    } catch (_) {
+      return false;
+    }
+  })();
+
+  let localIds: string[] = [];
+  try {
+    const raw = localStorage.getItem('siapkerja_interview_progress_' + userId);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        localIds = parsed.filter((id): id is string => typeof id === 'string');
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/interview/training/${encodeURIComponent(userId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      const unlocked = Boolean(data.interviewCertUnlocked);
+      applySyncedInterviewCertStatus(unlocked, userId);
+      const serverIds: string[] = Array.isArray(data.completedLessonIds)
+        ? data.completedLessonIds.filter((id: unknown): id is string => typeof id === 'string')
+        : [];
+      const merged = Array.from(new Set([...localIds, ...serverIds]));
+      try {
+        localStorage.setItem('siapkerja_interview_progress_' + userId, JSON.stringify(merged));
+      } catch (_) {}
+      return {
+        success: true,
+        completedLessonIds: merged,
+        interviewCertUnlocked: unlocked
+      };
+    }
+  } catch (_) {}
+
+  return {
+    success: false,
+    completedLessonIds: localIds,
+    interviewCertUnlocked: cachedCert
+  };
+};
+
+/**
+ * Save AI Interview Training completed lesson IDs to localStorage & MySQL backend
+ */
+export const saveInterviewTrainingProgress = async (
+  userId: string,
+  completedLessonIds: string[]
+): Promise<{ success: boolean; completedLessonIds: string[] }> => {
+  const sanitized = Array.from(new Set(completedLessonIds.filter((id) => typeof id === 'string' && id.trim())));
+  try {
+    localStorage.setItem('siapkerja_interview_progress_' + userId, JSON.stringify(sanitized));
+  } catch (_) {}
+
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/interview/training/${encodeURIComponent(userId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ completedLessonIds: sanitized })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      return { success: true, completedLessonIds: sanitized };
+    }
+  } catch (_) {}
+
+  return { success: false, completedLessonIds: sanitized };
 };
 
 /**
