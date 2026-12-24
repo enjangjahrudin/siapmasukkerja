@@ -1653,3 +1653,94 @@ export const getUserStreakInfo = (user: RegisteredUser | null): UserStreakInfo =
   };
 };
 
+export interface VerifiedInterviewCertificate {
+  certNumber: string;
+  recipientName: string;
+  school: string;
+  major: string;
+  targetRole: TargetRole;
+  score: number;
+  gradeLabel: string;
+  rubric?: {
+    relevanceScore?: number;
+    articulationScore?: number;
+    etiquetteScore?: number;
+    jobFitScore?: number;
+  } | null;
+  recruiterPersona: string;
+  issuedAt: string;
+  isPaidOfficial: boolean;
+}
+
+/**
+ * Register an issued AI Interview certificate in MySQL so QR verification resolves publicly
+ */
+export const registerIssuedInterviewCertificate = async (payload: {
+  userId: string;
+  certNumber: string;
+  targetRole: TargetRole;
+  score: number;
+  gradeLabel: string;
+  rubric?: {
+    relevanceScore?: number;
+    articulationScore?: number;
+    etiquetteScore?: number;
+    jobFitScore?: number;
+  } | null;
+  recruiterPersona?: string;
+  completedAt?: string;
+}): Promise<{ success: boolean; certNumber?: string }> => {
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/interview/certificate/issue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      return { success: true, certNumber: data.certNumber };
+    }
+  } catch (_) {}
+  return { success: false };
+};
+
+/**
+ * Public verification lookup for QR-scanned AI Interview certificates (no login required)
+ */
+export const verifyInterviewCertificate = async (
+  certNumber: string
+): Promise<{
+  success: boolean;
+  valid: boolean;
+  certificate?: VerifiedInterviewCertificate;
+  message?: string;
+}> => {
+  const clean = encodeURIComponent((certNumber || '').trim());
+  if (!clean) {
+    return { success: true, valid: false, message: 'Nomor sertifikat tidak boleh kosong.' };
+  }
+  try {
+    const res = await universalFetch(`${API_BASE_URL}/interview/certificate/verify/${clean}`);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      return {
+        success: true,
+        valid: Boolean(data.valid),
+        certificate: data.certificate as VerifiedInterviewCertificate | undefined,
+        message: data.message
+      };
+    }
+    return {
+      success: false,
+      valid: false,
+      message: data.message || 'Gagal menghubungi server verifikasi sertifikat.'
+    };
+  } catch (_) {
+    return {
+      success: false,
+      valid: false,
+      message: 'Tidak dapat terhubung ke server verifikasi. Periksa koneksi internet Anda.'
+    };
+  }
+};
+

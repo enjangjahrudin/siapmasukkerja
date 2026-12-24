@@ -17,6 +17,7 @@ import { PsychotestHub } from './components/psychotest/PsychotestHub';
 import { WarteggCanvas } from './components/wartegg/WarteggCanvas';
 import { TipsHub } from './components/tips/TipsHub';
 import { AiInterviewSimulator } from './components/interview/AiInterviewSimulator';
+import { CertificateVerifyPage } from './components/interview/CertificateVerifyPage';
 import { CvBuilderStudio } from './components/cv/CvBuilderStudio';
 import { StudentRaporModal } from './components/rapor/StudentRaporModal';
 import { FullTryoutModal } from './components/tryout/FullTryoutModal';
@@ -39,6 +40,17 @@ export const App: React.FC = () => {
   const { isDark } = useTheme();
   // Check persisted session on startup
   const [currentUser, setCurrentUser] = useState<RegisteredUser | null>(() => getActiveSession());
+
+  // Public QR Certificate Verification route (?verify_cert=SMK-INT-...)
+  const [verifyCertNumber, setVerifyCertNumber] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const val = params.get('verify_cert');
+      return val && val.trim() ? val.trim() : null;
+    } catch {
+      return null;
+    }
+  });
   
   // App navigation state: 'landing' | 'login' | 'register' | 'main' | 'admin'
   const [appScreen, setAppScreen] = useState<'landing' | 'login' | 'register' | 'main' | 'admin'>(() => {
@@ -287,6 +299,22 @@ export const App: React.FC = () => {
   const streakInfo = getUserStreakInfo(currentUser);
 
   const renderScreen = () => {
+    // 0. PUBLIC QR CERTIFICATE VERIFICATION VIEW (No Login Required)
+    if (verifyCertNumber) {
+      return (
+        <CertificateVerifyPage
+          initialCertNumber={verifyCertNumber}
+          onGoHome={() => {
+            sounds.playClick();
+            setVerifyCertNumber(null);
+            try {
+              window.history.replaceState({}, '', window.location.pathname);
+            } catch (_) {}
+          }}
+        />
+      );
+    }
+
     // 1. ADMIN COMMAND CENTER VIEW (Laptop / Desktop View)
     if (appScreen === 'admin') {
       return (

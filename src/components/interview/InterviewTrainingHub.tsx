@@ -50,6 +50,7 @@ import {
   checkSyPayTopUpStatus,
   createSyPayTopUpInvoice,
   fetchInterviewTrainingProgress,
+  registerIssuedInterviewCertificate,
   saveInterviewTrainingProgress,
 } from '../../utils/auth-storage';
 import { TargetRole } from '../../types';
@@ -68,6 +69,7 @@ import {
   downloadInterviewCertificatePdf,
   generateCertVerifyQrDataUrl,
   buildInterviewCertNumber,
+  getInterviewCertGradeLabel,
   printInterviewCertificateVectorPdf,
 } from '../../utils/interview-certificate-generator';
 
@@ -224,19 +226,32 @@ export const InterviewTrainingHub: React.FC<InterviewTrainingHubProps> = ({
     };
   }, [activeUser?.id]);
 
-  // Generate QR for Certificate preview when modal opens
+  // Generate QR & register official certificate record in MySQL when modal opens
   useEffect(() => {
     if (!isCertModalOpen) return;
-    const scoreForCert = Math.max(75, bestScore);
+    const scoreForCert = Math.max(bestScore, isAdmin ? 88 : 0);
+    const certRole = bestSession?.targetRole || targetRole;
     const certNo = buildInterviewCertNumber(activeUser, scoreForCert);
     let active = true;
     generateCertVerifyQrDataUrl(certNo).then((url) => {
       if (active && url) setCertQrDataUrl(url);
     });
+    if (activeUser?.id && (bestScore >= 75 || isAdmin)) {
+      registerIssuedInterviewCertificate({
+        userId: activeUser.id,
+        certNumber: certNo,
+        targetRole: certRole,
+        score: scoreForCert,
+        gradeLabel: getInterviewCertGradeLabel(scoreForCert),
+        rubric: bestSession?.evaluation || null,
+        recruiterPersona: bestSession?.recruiterPersona || 'Panel HRD AI',
+        completedAt: bestSession?.completedAt,
+      }).catch(() => {});
+    }
     return () => {
       active = false;
     };
-  }, [isCertModalOpen, activeUser?.id, bestScore]);
+  }, [isCertModalOpen, activeUser?.id, bestScore, bestSession?.id, targetRole, isAdmin]);
 
   // Auto-poll SyPay PENDING invoice every 4s
   useEffect(() => {
@@ -1365,6 +1380,19 @@ export const InterviewTrainingHub: React.FC<InterviewTrainingHubProps> = ({
                       sounds.playClick();
                       setIsExportingPdf(true);
                       try {
+                        const certNo = buildInterviewCertNumber(activeUser, certificateDataPayload.bestScore);
+                        if (activeUser?.id) {
+                          await registerIssuedInterviewCertificate({
+                            userId: activeUser.id,
+                            certNumber: certNo,
+                            targetRole: certificateDataPayload.targetRole,
+                            score: certificateDataPayload.bestScore,
+                            gradeLabel: getInterviewCertGradeLabel(certificateDataPayload.bestScore),
+                            rubric: certificateDataPayload.rubric || null,
+                            recruiterPersona: certificateDataPayload.recruiterPersona || 'Panel HRD AI',
+                            completedAt: certificateDataPayload.completedAt,
+                          });
+                        }
                         await downloadInterviewCertificatePdf(certificateDataPayload);
                         sounds.playCorrect();
                       } finally {

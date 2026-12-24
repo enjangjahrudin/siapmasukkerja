@@ -17,12 +17,18 @@ export interface InterviewCertificateData {
   };
 }
 
-const ROLE_DISPLAY: Record<TargetRole, string> = {
+export const INTERVIEW_ROLE_DISPLAY: Record<TargetRole, string> = {
   operator: 'Operator Produksi & Assembling Manufaktur',
   qc: 'Staff Quality Control (QC) & Inspeksi Mutu',
   maintenance: 'Teknisi Maintenance & Pemeliharaan Mesin',
   logistics: 'Staff Logistik, Gudang & Distribusi',
 };
+
+export function getInterviewCertGradeLabel(score: number): string {
+  if (score >= 90) return 'LULUS SANGAT UNGGUL (GRADE A+)';
+  if (score >= 80) return 'LULUS SANGAT BAIK (GRADE A)';
+  return 'LULUS KOMPETEN (GRADE B+)';
+}
 
 export function buildInterviewCertNumber(user: RegisteredUser | null, score: number): string {
   const year = new Date().getFullYear();
@@ -32,9 +38,13 @@ export function buildInterviewCertNumber(user: RegisteredUser | null, score: num
 
 export async function generateCertVerifyQrDataUrl(certNumber: string): Promise<string> {
   try {
-    const verifyUrl = `https://siapkerja.buatdigital.id/?verify_cert=${encodeURIComponent(certNumber)}`;
+    const baseUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://siapkerja.buatdigital.id';
+    const verifyUrl = `${baseUrl}/?verify_cert=${encodeURIComponent(certNumber)}`;
     return await QRCode.toDataURL(verifyUrl, {
-      width: 150,
+      width: 160,
       margin: 1,
       errorCorrectionLevel: 'M',
       color: { dark: '#0f172a', light: '#ffffff' },
@@ -62,8 +72,12 @@ export function buildInterviewCertificateHtml(
   const certNo = buildInterviewCertNumber(data.user, score);
   const fullName = data.user?.name || 'Peserta Simulasi SMK';
   const schoolLine = [data.user?.school, data.user?.major].filter(Boolean).join(' · ') || 'Lulusan SMK Siap Kerja Industri';
-  const roleLabel = ROLE_DISPLAY[data.targetRole] || ROLE_DISPLAY.operator;
-  const gradeLabel = score >= 90 ? 'LULUS SANGAT UNGGUL (GRADE A+)' : score >= 80 ? 'LULUS SANGAT BAIK (GRADE A)' : 'LULUS KOMPETEN (GRADE B+)';
+  const roleLabel = INTERVIEW_ROLE_DISPLAY[data.targetRole] || INTERVIEW_ROLE_DISPLAY.operator;
+  const gradeLabel = getInterviewCertGradeLabel(score);
+  const logoUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}/logo.png`
+      : '/logo.png';
   const issuedDate = data.completedAt
     ? new Date(data.completedAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
     : new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -138,14 +152,21 @@ export function buildInterviewCertificateHtml(
       background: linear-gradient(135deg, #eff6ff 0%, #ffffff 48%, #f0f9ff 100%);
       position: relative;
     }
-    .gold-border {
+    .blue-border {
       width: 100%;
       height: 100%;
       border: 3px solid #0270c7;
-      outline: 2px solid #d97706;
-      outline-offset: -10px;
       border-radius: 16px;
-      padding: 34px 48px 28px;
+      padding: 8px;
+      background: #ffffff;
+      position: relative;
+    }
+    .gold-border {
+      width: 100%;
+      height: 100%;
+      border: 2px solid #d97706;
+      border-radius: 10px;
+      padding: 26px 42px 22px;
       background: #ffffff;
       position: relative;
       display: flex;
@@ -165,94 +186,104 @@ export function buildInterviewCertificateHtml(
       gap: 12px;
     }
     .brand-mark {
-      width: 46px;
-      height: 46px;
+      width: 48px;
+      height: 48px;
       border-radius: 12px;
-      background: #0270c7;
-      color: #ffffff;
+      background: #ffffff;
+      border: 1.5px solid #e2e8f0;
+      padding: 4px;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-weight: 800;
-      font-size: 16px;
-      letter-spacing: 0.5px;
+      overflow: hidden;
+      flex-shrink: 0;
     }
-    .brand-title { font-size: 15px; font-weight: 800; color: #0f172a; letter-spacing: 0.4px; }
-    .brand-sub { font-size: 11px; font-weight: 600; color: #64748b; margin-top: 2px; }
+    .brand-mark img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .brand-title { font-size: 15px; font-weight: 800; color: #0f172a; letter-spacing: 0.4px; line-height: 1.25; }
+    .brand-sub { font-size: 11px; font-weight: 600; color: #64748b; margin-top: 2px; line-height: 1.25; }
     .cert-id-box { text-align: right; }
-    .cert-id-label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #64748b; }
-    .cert-id-val { font-size: 12px; font-weight: 800; color: #0270c7; margin-top: 2px; font-family: monospace; }
-    .center-hero { text-align: center; padding: 12px 0 8px; }
+    .cert-id-label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #64748b; line-height: 1.2; }
+    .cert-id-val { font-size: 12px; font-weight: 800; color: #0270c7; margin-top: 3px; font-family: monospace; line-height: 1.2; }
+    .center-hero { text-align: center; padding: 10px 0 6px; }
+    .center-pill-row { display: flex; justify-content: center; align-items: center; }
     .kicker {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       background: #fef3c7;
       color: #b45309;
       border: 1px solid #fcd34d;
-      padding: 5px 16px;
+      padding: 7px 18px;
       border-radius: 999px;
       font-size: 10.5px;
       font-weight: 800;
-      letter-spacing: 1.5px;
+      letter-spacing: 1.3px;
       text-transform: uppercase;
-      margin-bottom: 10px;
+      line-height: 1.15;
+      margin-bottom: 12px;
     }
-    .heading { font-size: 32px; font-weight: 800; color: #0f172a; letter-spacing: 1.5px; text-transform: uppercase; }
-    .presented { font-size: 13px; color: #64748b; font-weight: 600; margin-top: 10px; }
+    .heading { font-size: 32px; font-weight: 800; color: #0f172a; letter-spacing: 1.4px; text-transform: uppercase; line-height: 1.2; }
+    .presented { font-size: 13px; color: #64748b; font-weight: 600; margin-top: 10px; line-height: 1.3; }
     .recipient-name {
       font-size: 34px;
       font-weight: 800;
       color: #0270c7;
       margin: 6px 0 4px;
       letter-spacing: 0.3px;
+      line-height: 1.2;
     }
-    .recipient-school { font-size: 13.5px; font-weight: 700; color: #334155; }
+    .recipient-school { font-size: 13.5px; font-weight: 700; color: #334155; line-height: 1.3; }
     .statement {
       font-size: 13px;
       color: #475569;
       max-width: 780px;
-      margin: 12px auto 0;
+      margin: 12px auto 10px;
       line-height: 1.55;
     }
     .role-highlight {
-      display: inline-block;
-      margin-top: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       background: #eff6ff;
       border: 1px solid #bfdbfe;
       color: #1d4ed8;
-      padding: 6px 18px;
+      padding: 8px 20px;
       border-radius: 10px;
       font-size: 14px;
       font-weight: 800;
+      line-height: 1.15;
     }
     .metrics-strip {
       display: grid;
-      grid-template-columns: 1.35fr repeat(4, 1fr);
+      grid-template-columns: 1.4fr repeat(4, 1fr);
       gap: 10px;
-      margin: 12px 0;
+      margin: 10px 0;
     }
     .score-card {
       background: linear-gradient(135deg, #0270c7, #1d4ed8);
       color: #ffffff;
       border-radius: 12px;
-      padding: 12px 14px;
+      padding: 13px 15px;
       display: flex;
       flex-direction: column;
       justify-content: center;
+      gap: 4px;
     }
-    .score-kicker { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; opacity: 0.88; }
-    .score-num { font-size: 26px; font-weight: 800; line-height: 1.1; margin-top: 2px; }
-    .score-grade { font-size: 9.5px; font-weight: 700; color: #fde68a; margin-top: 2px; }
+    .score-kicker { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; opacity: 0.9; line-height: 1.2; }
+    .score-num { font-size: 25px; font-weight: 800; line-height: 1.2; }
+    .score-grade { font-size: 9.5px; font-weight: 700; color: #fde68a; line-height: 1.25; }
     .metric-box {
       background: #f8fafc;
       border: 1px solid #e2e8f0;
       border-radius: 12px;
-      padding: 12px;
+      padding: 13px 14px;
       display: flex;
       flex-direction: column;
       justify-content: center;
+      gap: 4px;
     }
-    .m-lbl { font-size: 10px; font-weight: 700; color: #64748b; }
-    .m-val { font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 3px; }
+    .m-lbl { font-size: 10px; font-weight: 700; color: #64748b; line-height: 1.25; }
+    .m-val { font-size: 20px; font-weight: 800; color: #0f172a; line-height: 1.2; }
     .footer-row {
       display: flex;
       align-items: flex-end;
@@ -272,65 +303,73 @@ export function buildInterviewCertificateHtml(
 <body>
   <div class="outer-frame">
     ${watermarkHtml}
-    <div class="gold-border">
-      <div class="top-bar">
-        <div class="brand">
-          <div class="brand-mark">SMK</div>
-          <div>
-            <div class="brand-title">SMK - SIAP MASUK KERJA</div>
-            <div class="brand-sub">Program Asesmen &amp; Pelatihan Wawancara Industri Indonesia</div>
+    <div class="blue-border">
+      <div class="gold-border">
+        <div class="top-bar">
+          <div class="brand">
+            <div class="brand-mark">
+              <img src="${escapeHtml(logoUrl)}" alt="SMK Siap Masuk Kerja" crossorigin="anonymous" />
+            </div>
+            <div>
+              <div class="brand-title">SMK - SIAP MASUK KERJA</div>
+              <div class="brand-sub">Program Asesmen &amp; Pelatihan Wawancara Industri Indonesia</div>
+            </div>
+          </div>
+          <div class="cert-id-box">
+            <div class="cert-id-label">Nomor Registrasi Sertifikat</div>
+            <div class="cert-id-val">${escapeHtml(certNo)}</div>
           </div>
         </div>
-        <div class="cert-id-box">
-          <div class="cert-id-label">Nomor Registrasi Sertifikat</div>
-          <div class="cert-id-val">${escapeHtml(certNo)}</div>
-        </div>
-      </div>
 
-      <div class="center-hero">
-        <div class="kicker">Sertifikat Kelulusan Pelatihan &amp; Simulasi AI Interview</div>
-        <div class="heading">Sertifikat Kompetensi</div>
-        <div class="presented">Diberikan dengan bangga kepada:</div>
-        <div class="recipient-name">${escapeHtml(fullName)}</div>
-        <div class="recipient-school">${escapeHtml(schoolLine)}</div>
-        <p class="statement">
-          Telah menyelesaikan seluruh materi Pelatihan Interview (Persiapan, HR Interview, Metode STAR, Interview Teknis &amp; Bahasa Inggris Kerja) serta dinyatakan <strong>LULUS</strong> uji Simulasi Panggilan Suara AI HRD pada posisi target:
-        </p>
-        <div class="role-highlight">${escapeHtml(roleLabel)}</div>
-      </div>
-
-      <div class="metrics-strip">
-        <div class="score-card">
-          <div class="score-kicker">Skor Kelulusan AI HRD</div>
-          <div class="score-num">${score} / 100</div>
-          <div class="score-grade">${escapeHtml(gradeLabel)}</div>
-        </div>
-        ${metrics
-          .map(
-            (m) => `
-          <div class="metric-box">
-            <div class="m-lbl">${escapeHtml(m.label)}</div>
-            <div class="m-val">${escapeHtml(m.val)}</div>
+        <div class="center-hero">
+          <div class="center-pill-row">
+            <div class="kicker">Sertifikat Kelulusan Pelatihan &amp; Simulasi AI Interview</div>
           </div>
-        `
-          )
-          .join('')}
-      </div>
-
-      <div class="footer-row">
-        <div class="sign-block">
-          <div class="sign-date">Diterbitkan pada ${escapeHtml(issuedDate)}</div>
-          <div class="sign-line">Divisi Asesmen &amp; Karier BKK</div>
-          <div class="sign-role">Platform SMK - Siap Masuk Kerja (${escapeHtml(data.recruiterPersona || 'Panel HRD AI')})</div>
+          <div class="heading">Sertifikat Kompetensi</div>
+          <div class="presented">Diberikan dengan bangga kepada:</div>
+          <div class="recipient-name">${escapeHtml(fullName)}</div>
+          <div class="recipient-school">${escapeHtml(schoolLine)}</div>
+          <p class="statement">
+            Telah menyelesaikan seluruh materi Pelatihan Interview (Persiapan, HR Interview, Metode STAR, Interview Teknis &amp; Bahasa Inggris Kerja) serta dinyatakan <strong>LULUS</strong> uji Simulasi Panggilan Suara AI HRD pada posisi target:
+          </p>
+          <div class="center-pill-row">
+            <div class="role-highlight">${escapeHtml(roleLabel)}</div>
+          </div>
         </div>
 
-        <div class="verify-wrap">
-          <div class="verify-txt">
-            <strong>Terverifikasi Digital</strong><br />
-            Skor memenuhi ambang batas ≥ 75<br />
-            ID: ${escapeHtml(certNo)}
+        <div class="metrics-strip">
+          <div class="score-card">
+            <div class="score-kicker">Skor Kelulusan AI HRD</div>
+            <div class="score-num">${score} / 100</div>
+            <div class="score-grade">${escapeHtml(gradeLabel)}</div>
           </div>
-          ${qrBlock}
+          ${metrics
+            .map(
+              (m) => `
+            <div class="metric-box">
+              <div class="m-lbl">${escapeHtml(m.label)}</div>
+              <div class="m-val">${escapeHtml(m.val)}</div>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+
+        <div class="footer-row">
+          <div class="sign-block">
+            <div class="sign-date">Diterbitkan pada ${escapeHtml(issuedDate)}</div>
+            <div class="sign-line">Divisi Asesmen &amp; Karier BKK</div>
+            <div class="sign-role">Platform SMK - Siap Masuk Kerja (${escapeHtml(data.recruiterPersona || 'Panel HRD AI')})</div>
+          </div>
+
+          <div class="verify-wrap">
+            <div class="verify-txt">
+              <strong>Terverifikasi Digital</strong><br />
+              Skor memenuhi ambang batas ≥ 75<br />
+              ID: ${escapeHtml(certNo)}
+            </div>
+            ${qrBlock}
+          </div>
         </div>
       </div>
     </div>

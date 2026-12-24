@@ -826,6 +826,24 @@ try {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
       `);
 
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS interview_certificates (
+          cert_number VARCHAR(64) NOT NULL PRIMARY KEY,
+          user_id VARCHAR(64) NOT NULL,
+          recipient_name VARCHAR(160) NOT NULL,
+          school VARCHAR(180) DEFAULT '',
+          major VARCHAR(160) DEFAULT '',
+          target_role VARCHAR(64) NOT NULL,
+          score INT NOT NULL,
+          grade_label VARCHAR(80) NOT NULL,
+          rubric_json TEXT NULL,
+          recruiter_persona VARCHAR(120) DEFAULT 'Panel HRD AI',
+          issued_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_cert_user (user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+
       // Migrations for education_videos (upload & orientation support)
       try {
         await pool.query(`ALTER TABLE education_videos ADD COLUMN video_source VARCHAR(50) DEFAULT 'youtube' AFTER duration`);
@@ -3198,6 +3216,222 @@ app.post('/api/interview/training/:userId', async (req, res) => {
   } catch (err) {
     console.error('[Save Interview Training Progress Error]', err);
     res.status(500).json({ success: false, message: 'Gagal menyimpan progres modul pelatihan interview.' });
+  }
+});
+
+// Daftarkan sertifikat AI Interview yang terbit agar QR verifikasi valid di MySQL
+app.post('/api/interview/certificate/issue', async (req, res) => {
+  try {
+    const {
+      userId,
+      certNumber,
+      targetRole = 'operator',
+      score,
+      gradeLabel,
+      rubric = null,
+      recruiterPersona = 'Panel HRD AI',
+      completedAt
+    } = req.body || {};
+
+    if (!userId || !certNumber) {
+      return res.status(400).json({ success: false, message: 'userId dan certNumber wajib diisi.' });
+    }
+
+    const cleanCertNo = String(certNumber).trim().toUpperCase().slice(0, 64);
+    const numScore = Math.max(0, Math.min(100, Math.round(Number(score) || 0)));
+
+    const [uRows] = await pool.query(
+      'SELECT id, name, school, major, target_role, is_admin, interview_cert_unlocked FROM users WHERE id = ? LIMIT 1',
+      [userId]
+    );
+    if (uRows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Pengguna tidak ditemukan.' });
+    }
+    const u = uRows[0];
+
+    if (numScore < 75 && !u.is_admin) {
+      return res.status(400).json({ success: false, message: 'Skor minimal 75 diperlukan untuk menerbitkan sertifikat.' });
+    }
+
+    const computedGrade =
+      gradeLabel ||
+      (numScore >= 90 ? 'LULUS SANGAT UNGGUL (GRADE A+)' : numScore >= 80 ? 'LULUS SANGAT BAIK (GRADE A)' : 'LULUS KOMPETEN (GRADE B+)');
+    const issuedAtMysql = completedAt ? toMysqlDateTime(completedAt) : null;
+    const rubricStr = rubric && typeof rubric === 'object' ? JSON.stringify(rubric) : null;
+
+    await pool.query(
+      `INSERT INTO interview_certificates
+        (cert_number, user_id, recipient_name, school, major, target_role, score, grade_label, rubric_json, recruiter_persona, issued_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, NOW()))
+       ON DUPLICATE KEY UPDATE
+        recipient_name = VALUES(recipient_name),
+        school = VALUES(school),
+        major = VALUES(major),
+        target_role = VALUES(target_role),
+        score = GREATEST(score, VALUES(score)),
+        grade_label = VALUES(grade_label),
+        rubric_json = COALESCE(VALUES(rubric_json), rubric_json),
+        recruiter_persona = VALUES(recruiter_persona),
+        updated_at = NOW()`,
+      [
+        cleanCertNo,
+        u.id,
+        u.name || 'Peserta SMK',
+        u.school || '',
+        u.major || '',
+        String(targetRole || u.target_role || 'operator').slice(0, 64),
+        numScore,
+        String(computedGrade).slice(0, 80),
+        rubricStr,
+        String(recruiterPersona || 'Panel HRD AI').slice(0, 120),
+        issuedAtMysql
+      ]
+    );
+
+    res.json({ success: true, certNumber: cleanCertNo });
+  } catch (err) {
+    console.error('[Issue Interview Cert Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal mendaftarkan nomor sertifikat ke server.' });
+  }
+});
+
+// Endpoint PUBLIK (tanpa login) untuk memvalidasi keaslian QR Code sertifikat AI Interview
+app.get('/api/interview/certificate/verify/:certNumber', async (req, res) => {
+  try {
+    const cleanCertNo = String(req.params.certNumber || '').trim().toUpperCase().slice(0, 64);
+    if (!cleanCertNo) {
+      return res.json({ success: true, valid: false, message: 'Nomor sertifikat kosong.' });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT c.*, u.interview_cert_unlocked, u.is_admin
+       FROM interview_certificates c
+       LEFT JOIN users u ON u.id = c.user_id
+       WHERE UPPER(c.cert_number) = ?
+       LIMIT 1`,
+      [cleanCertNo]
+    );
+
+    if (rows.length > 0) {
+      const r = rows[0];
+      let rubric = null;
+      if (r.rubric_json) {
+        try { rubric = JSON.parse(r.rubric_json); } catch (_) {}
+      }
+      return res.json({
+        success: true,
+        valid: true,
+        certificate: {
+          certNumber: r.cert_number,
+          recipientName: r.recipient_name,
+          school: r.school || '',
+          major: r.major || '',
+          targetRole: r.target_role || 'operator',
+          score: Number(r.score || 0),
+          gradeLabel: r.grade_label,
+          rubric,
+          recruiterPersona: r.recruiter_persona || 'Panel HRD AI',
+          issuedAt: r.issued_at,
+          isPaidOfficial: Boolean(r.interview_cert_unlocked || r.is_admin)
+        }
+      });
+    }
+
+    // Fallback cerdas untuk sertifikat yang sudah dicetak sebelum tabel registry dibuat (mis. SMK-INT-2026-MIN001-88)
+    const match = cleanCertNo.match(/^SMK-INT-(\d{4})-([A-Z0-9]+)-(\d{1,3})$/);
+    if (match) {
+      const [, , idSuffix, rawScoreStr] = match;
+      const parsedScore = Math.max(0, Math.min(100, parseInt(rawScoreStr, 10) || 0));
+      const [allUsers] = await pool.query(
+        'SELECT id, name, school, major, target_role, is_admin, interview_cert_unlocked FROM users'
+      );
+      const matchedUser = allUsers.find((u) => {
+        const normalized = String(u.id || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(-6);
+        return normalized === idSuffix;
+      });
+
+      if (matchedUser) {
+        const [scoreRows] = await pool.query(
+          "SELECT score_summary, score_details, created_at FROM test_scores WHERE user_id = ? AND test_type = 'interview' ORDER BY id DESC LIMIT 10",
+          [matchedUser.id]
+        );
+        let bestRecorded = 0;
+        let bestRubric = null;
+        let bestPersona = 'Panel HRD AI';
+        let bestDate = null;
+
+        for (const sr of scoreRows) {
+          let details = sr.score_details;
+          if (typeof details === 'string') {
+            try { details = JSON.parse(details); } catch (_) { details = {}; }
+          }
+          const sc = Number(details?.score ?? details?.evaluation?.totalAcceptanceProbability ?? details?.probability ?? 0);
+          if (sc >= bestRecorded) {
+            bestRecorded = sc;
+            bestRubric = details?.evaluation || null;
+            bestPersona = details?.recruiterPersona || 'Panel HRD AI';
+            bestDate = sr.created_at;
+          }
+        }
+
+        const isEligible = Boolean(matchedUser.is_admin || (bestRecorded >= 75 && parsedScore >= 75 && parsedScore <= bestRecorded));
+        if (isEligible && parsedScore >= 75) {
+          const finalScore = matchedUser.is_admin ? parsedScore : bestRecorded;
+          const gradeLabel =
+            finalScore >= 90
+              ? 'LULUS SANGAT UNGGUL (GRADE A+)'
+              : finalScore >= 80
+              ? 'LULUS SANGAT BAIK (GRADE A)'
+              : 'LULUS KOMPETEN (GRADE B+)';
+
+          await pool.query(
+            `INSERT IGNORE INTO interview_certificates
+              (cert_number, user_id, recipient_name, school, major, target_role, score, grade_label, rubric_json, recruiter_persona, issued_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, NOW()))`,
+            [
+              cleanCertNo,
+              matchedUser.id,
+              matchedUser.name || 'Peserta SMK',
+              matchedUser.school || '',
+              matchedUser.major || '',
+              matchedUser.target_role || 'operator',
+              finalScore,
+              gradeLabel,
+              bestRubric ? JSON.stringify(bestRubric) : null,
+              bestPersona,
+              bestDate ? toMysqlDateTime(bestDate) : null
+            ]
+          );
+
+          return res.json({
+            success: true,
+            valid: true,
+            certificate: {
+              certNumber: cleanCertNo,
+              recipientName: matchedUser.name || 'Peserta SMK',
+              school: matchedUser.school || '',
+              major: matchedUser.major || '',
+              targetRole: matchedUser.target_role || 'operator',
+              score: finalScore,
+              gradeLabel,
+              rubric: bestRubric,
+              recruiterPersona: bestPersona,
+              issuedAt: bestDate || new Date().toISOString(),
+              isPaidOfficial: Boolean(matchedUser.interview_cert_unlocked || matchedUser.is_admin)
+            }
+          });
+        }
+      }
+    }
+
+    return res.json({
+      success: true,
+      valid: false,
+      message: 'Nomor sertifikat tidak ditemukan atau belum terdaftar resmi pada database SMK - Siap Masuk Kerja.'
+    });
+  } catch (err) {
+    console.error('[Verify Interview Cert Error]', err);
+    res.status(500).json({ success: false, message: 'Gagal memverifikasi nomor sertifikat.' });
   }
 });
 
