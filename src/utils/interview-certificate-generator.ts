@@ -228,7 +228,7 @@ export function buildInterviewCertificateHtml(
       font-size: 34px;
       font-weight: 800;
       color: #0270c7;
-      margin: 6px 0 4px;
+      margin: 6px 0 10px;
       letter-spacing: 0.3px;
       line-height: 1.2;
     }

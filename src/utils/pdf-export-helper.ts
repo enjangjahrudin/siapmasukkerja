@@ -171,6 +171,20 @@ export async function exportIsolatedHtmlToPdf(opts: IsolatedPdfExportOptions): P
                 clonedRoot.style.minHeight = `${minHeightPx}px`;
               }
             }
+
+            // Compensate html2canvas's known Plus Jakarta Sans downward baseline shift inside pill badges
+            // (applied strictly inside the PDF render clone so browser Preview & Vector Print stay native)
+            const h2cFixStyle = clonedDoc.createElement('style');
+            h2cFixStyle.setAttribute('data-isolated-pdf-style', '1');
+            h2cFixStyle.textContent = `
+              .cert-pdf-root .kicker { display: inline-block !important; line-height: 1 !important; padding-top: 2px !important; padding-bottom: 12px !important; }
+              .cert-pdf-root .role-highlight { display: inline-block !important; line-height: 1 !important; padding-top: 2px !important; padding-bottom: 14px !important; }
+              .cv-pdf-root .sk-pill { display: inline-block !important; line-height: 1 !important; padding-top: 1px !important; padding-bottom: 5px !important; }
+              .cv-pdf-root .year-pill { line-height: 1 !important; padding-top: 2px !important; padding-bottom: 8px !important; }
+              .cv-pdf-root .pill-head { line-height: 1 !important; padding-top: 2px !important; padding-bottom: 9px !important; }
+              .cv-pdf-root .split-accent-pill { line-height: 1 !important; padding-top: 1px !important; padding-bottom: 7px !important; }
+            `;
+            clonedDoc.head.appendChild(h2cFixStyle);
           },
         },
         jsPDF: { unit: 'mm', format: 'a4', orientation },
