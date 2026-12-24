@@ -1,5 +1,6 @@
 import { RegisteredUser } from './auth-storage';
 import { TargetRole } from '../types';
+import { exportIsolatedHtmlToPdf } from './pdf-export-helper';
 import html2pdf from 'html2pdf.js';
 
 export type CoreDimensionKey =
@@ -358,9 +359,27 @@ export function generateIndividualStudentReportHtml(student: RegisteredUser, sig
   const hasCompletedTests = evalReport.isCompleteEnough;
   const compositeScore = evalReport.compositeScore;
   const printDate = formatIndonesianDate();
+  const shortTimestamp = new Date().toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
   const documentId = `RAPOR-BKK/${student.id}/${new Date().getFullYear()}`;
+  const logoUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `${window.location.origin}/logo.png`
+      : '/logo.png';
+
   const tierColor = (tier: DimensionEval['tier']) =>
-    tier === 'pass_high' ? '#059669' : tier === 'pass' ? '#0284c7' : tier === 'fail' ? '#d97706' : '#94a3b8';
+    tier === 'pass_high' ? '#047857' : tier === 'pass' ? '#0369a1' : tier === 'fail' ? '#b45309' : '#64748b';
+  const tierBg = (tier: DimensionEval['tier']) =>
+    tier === 'pass_high' ? '#ecfdf5' : tier === 'pass' ? '#f0f9ff' : tier === 'fail' ? '#fffbeb' : '#f1f5f9';
+  const tierBorder = (tier: DimensionEval['tier']) =>
+    tier === 'pass_high' ? '#a7f3d0' : tier === 'pass' ? '#bae6fd' : tier === 'fail' ? '#fde68a' : '#e2e8f0';
+  const barFillColor = (tier: DimensionEval['tier']) =>
+    tier === 'pass_high' ? '#059669' : tier === 'pass' ? '#0284c7' : tier === 'fail' ? '#d97706' : '#cbd5e1';
 
   const kraepelinPanker = evalReport.dimensions.kraepelin.pankerLabel;
   const kraepelinJanker = evalReport.dimensions.kraepelin.jankerLabel;
@@ -374,7 +393,7 @@ export function generateIndividualStudentReportHtml(student: RegisteredUser, sig
 
   const multAcc = evalReport.dimensions.multiplication.tested ? `${student.multiplicationScore?.accuracy}%` : '-';
   const multDetail = evalReport.dimensions.multiplication.tested
-    ? `${evalReport.dimensions.multiplication.correctCount}/${evalReport.dimensions.multiplication.completedCount} soal (Indeks: ${evalReport.dimensions.multiplication.normalizedScore})`
+    ? `${evalReport.dimensions.multiplication.correctCount}/${evalReport.dimensions.multiplication.completedCount} soal · Indeks ${evalReport.dimensions.multiplication.normalizedScore}`
     : '';
   const multStatus = evalReport.dimensions.multiplication.statusLabel;
 
@@ -390,311 +409,408 @@ export function generateIndividualStudentReportHtml(student: RegisteredUser, sig
   const displayStatus = evalReport.displayStatus;
   const isLolosUnggul = evalReport.isCompleteEnough && evalReport.overallStatus === 'Lolos Unggul';
   const isLolosStandar = evalReport.isCompleteEnough && evalReport.overallStatus === 'Lolos Standar';
-  const statusColor = !hasAnyTest ? '#64748b' : !evalReport.isCompleteEnough ? '#d97706' : isLolosUnggul ? '#059669' : isLolosStandar ? '#0284c7' : '#dc2626';
+  const statusColor = !hasAnyTest ? '#475569' : !evalReport.isCompleteEnough ? '#b45309' : isLolosUnggul ? '#047857' : isLolosStandar ? '#0369a1' : '#b91c1c';
   const statusBg = !hasAnyTest ? '#f8fafc' : !evalReport.isCompleteEnough ? '#fffbeb' : isLolosUnggul ? '#ecfdf5' : isLolosStandar ? '#f0f9ff' : '#fef2f2';
+  const statusBorder = !hasAnyTest ? '#cbd5e1' : !evalReport.isCompleteEnough ? '#f59e0b' : isLolosUnggul ? '#10b981' : isLolosStandar ? '#0284c7' : '#ef4444';
   const placementLabel = ROLE_PLACEMENT_LABELS[(student.targetRole && ROLE_PLACEMENT_LABELS[student.targetRole]) ? student.targetRole : 'operator'];
+  const rolePretty =
+    student.targetRole === 'qc'
+      ? 'Quality Control (QC)'
+      : student.targetRole === 'maintenance'
+      ? 'Maintenance / Teknisi'
+      : student.targetRole === 'logistics'
+      ? 'Logistik & Gudang'
+      : 'Operator Produksi';
+
+  const statusPillHtml = (label: string, tier: DimensionEval['tier']) =>
+    `<span style="display:inline-block;padding:2.5px 8px;border-radius:999px;font-size:6.8pt;font-weight:700;color:${tierColor(tier)};background:${tierBg(tier)};border:1px solid ${tierBorder(tier)};white-space:nowrap;">${label}</span>`;
+
+  const barItems: { title: string; weightPct: number; score: number | null; tier: DimensionEval['tier'] }[] = [
+    { title: '1. Kraepelin & Pauli', weightPct: Math.round(evalReport.roleWeights.kraepelin * 100), score: evalReport.dimensions.kraepelin.normalizedScore, tier: evalReport.dimensions.kraepelin.tier },
+    { title: '2. Ketelitian Kode QC', weightPct: Math.round(evalReport.roleWeights.qc * 100), score: evalReport.dimensions.qc.normalizedScore, tier: evalReport.dimensions.qc.tier },
+    { title: '3. Matematika Dasar', weightPct: Math.round(evalReport.roleWeights.math * 100), score: evalReport.dimensions.math.normalizedScore, tier: evalReport.dimensions.math.tier },
+    { title: '4. Perkalian Kilat', weightPct: Math.round(evalReport.roleWeights.multiplication * 100), score: evalReport.dimensions.multiplication.normalizedScore, tier: evalReport.dimensions.multiplication.tier },
+    { title: '5. Psikotes & SOP', weightPct: Math.round(evalReport.roleWeights.psychotest * 100), score: evalReport.dimensions.psychotest.normalizedScore, tier: evalReport.dimensions.psychotest.tier },
+    { title: '6. Mekanika Bennett', weightPct: Math.round(evalReport.roleWeights.mechanical * 100), score: evalReport.dimensions.mechanical.normalizedScore, tier: evalReport.dimensions.mechanical.tier },
+  ];
 
   return `
-    <div style="font-family: 'Segoe UI', Arial, Helvetica, sans-serif; color: #0f172a; font-size: 8pt; width: 794px; height: 1122px; box-sizing: border-box; background: #ffffff; padding: 18px 22px 50px 22px; position: relative; overflow: hidden;">
-      
-      <!-- KOP RESMI -->
-      <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2px double #0f172a; padding-bottom: 4px; margin-bottom: 6px;">
-        <img src="/android-chrome-192x192.png" alt="Logo" style="width: 44px; height: 44px; flex-shrink: 0; object-fit: cover; border-radius: 8px;" />
-        <div style="flex: 1; text-align: center; padding: 0 10px;">
-          <div style="font-size: 7.2pt; font-weight: 800; letter-spacing: 1px; color: #0284c7; text-transform: uppercase;">
-            PLATFORM ASESMEN KESIAPAN KERJA &amp; SELEKSI INDUSTRI • BUATDIGITAL.ID
+    <div style="font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, Helvetica, sans-serif; color: #0f172a; font-size: 8pt; width: 794px; min-height: 1122px; box-sizing: border-box; background: #ffffff; display: flex; flex-direction: column; justify-content: space-between; position: relative;">
+      <!-- TOP INSTITUTIONAL ACCENT BAR -->
+      <div style="height: 6px; width: 100%; background: linear-gradient(90deg, #0f172a 0%, #0270c7 62%, #d97706 100%);"></div>
+
+      <!-- MAIN BODY -->
+      <div style="flex: 1; padding: 20px 30px 14px; display: flex; flex-direction: column; gap: 14px;">
+
+        <!-- KOP SURAT RESMI -->
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 12px; border-bottom: 3px double #0f172a;">
+          <div style="width: 54px; height: 54px; border-radius: 10px; border: 1px solid #e2e8f0; padding: 4px; background: #ffffff; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <img src="${logoUrl}" alt="Logo" crossorigin="anonymous" style="width: 100%; height: 100%; object-fit: contain; display: block;" />
           </div>
-          <div style="font-size: 11.5pt; font-weight: 900; color: #0f172a; margin: 1px 0; letter-spacing: 0.3px;">
-            SIAP MASUK KERJA • PUSAT ASESMEN PSIKOMETRIK
+          <div style="flex: 1; text-align: center; padding: 0 6px;">
+            <div style="font-size: 6.8pt; font-weight: 800; letter-spacing: 1.4px; color: #0270c7; text-transform: uppercase; line-height: 1.3;">
+              Platform Asesmen Kesiapan Kerja &amp; Seleksi Industri
+            </div>
+            <div style="font-size: 13.5pt; font-weight: 800; color: #0f172a; letter-spacing: 0.4px; line-height: 1.25; margin: 2px 0;">
+              SMK &ndash; SIAP MASUK KERJA
+            </div>
+            <div style="font-size: 6.7pt; color: #475569; line-height: 1.38;">
+              Pusat Uji Kompetensi Psikometrik &amp; Wawancara Standar Toyota, Astra, Epson &amp; Yamaha<br/>
+              siapkerja.buatdigital.id &bull; www.buatdigital.id &bull; info@buatdigital.id
+            </div>
           </div>
-          <p style="font-size: 6.8pt; color: #475569; margin: 0; line-height: 1.2;">
-            Platform Uji Kompetensi Kesiapan Kerja, Psikometrik &amp; Simulasi Interview Standar PT Toyota, PT Astra, PT Epson, PT Yamaha Motor Mfg<br/>
-            Website: siapkerja.buatdigital.id dan www.buatdigital.id • Email: info@buatdigital.id
-          </p>
+          <div style="text-align: right; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 10px; flex-shrink: 0; min-width: 146px;">
+            <div style="font-size: 6pt; font-weight: 800; letter-spacing: 0.8px; color: #64748b; text-transform: uppercase;">Kode Dokumen</div>
+            <div style="font-size: 7pt; font-weight: 800; color: #0f172a; font-family: monospace; margin-top: 2px;">${documentId}</div>
+          </div>
         </div>
-        <div style="text-align: right; font-size: 6.5pt; color: #64748b; font-weight: 600; min-width: 80px; flex-shrink: 0;">
-          <strong style="color: #0f172a;">KODE DOKUMEN:</strong><br/>
-          ${documentId}
+
+        <!-- JUDUL DOKUMEN -->
+        <div style="text-align: center;">
+          <div style="font-size: 11.2pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #0f172a; line-height: 1.25;">
+            ${evalReport.isCompleteEnough ? 'Rapor Hasil Seleksi Psikometrik &amp; Kesiapan Kerja' : 'Rapor Sementara &middot; Progres Asesmen Kesiapan Kerja'}
+          </div>
+          <div style="font-size: 7.2pt; color: #64748b; margin-top: 3px; font-weight: 600;">
+            ID Peserta: <strong style="color:#0f172a;">${student.id}</strong> &nbsp;&bull;&nbsp;
+            Dimensi Utama: <strong style="color:#0f172a;">${evalReport.coreCompletedCount}/6</strong> &nbsp;&bull;&nbsp;
+            Percobaan: <strong style="color:#0f172a;">${evalReport.totalAttempts}x</strong> &nbsp;&bull;&nbsp;
+            Terbit: ${printDate}
+          </div>
         </div>
-      </div>
 
-      <!-- JUDUL DOKUMEN -->
-      <div style="text-align: center; margin-bottom: 5px;">
-        <h1 style="font-size: 10.5pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; margin: 0;">
-          ${evalReport.isCompleteEnough ? 'RAPOR HASIL SELEKSI PSIKOMETRIK &amp; KESIAPAN KERJA' : 'RAPOR SEMENTARA (PROGRES ASESMEN KESIAPAN KERJA)'}
-        </h1>
-        <div style="font-size: 7pt; color: #64748b; margin-top: 1px; font-weight: 600;">
-          Nomor Registrasi: ${student.id} • Dimensi Utama: ${evalReport.coreCompletedCount}/6 • Percobaan: ${evalReport.totalAttempts}x • Diterbitkan: ${printDate}
+        <!-- EXECUTIVE 2-COLUMN PROFILE & VERDICT -->
+        <div style="display: grid; grid-template-columns: 1.72fr 1fr; gap: 12px; align-items: stretch;">
+          <!-- Left: Biodata Card -->
+          <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px;">
+            <div style="font-size: 6.5pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #475569; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid #e2e8f0;">
+              Identitas Peserta
+            </div>
+            <table style="width: 100%; border-collapse: collapse;">
+              <tr>
+                <td style="padding: 2.5px 0; font-size: 7.2pt; color: #64748b; font-weight: 600; width: 32%; vertical-align: top;">Nama Lengkap</td>
+                <td style="padding: 2.5px 4px; font-size: 7.2pt; color: #64748b; width: 3%; vertical-align: top;">:</td>
+                <td style="padding: 2.5px 0; font-size: 7.5pt; color: #0f172a; font-weight: 800; vertical-align: top;">${student.name}</td>
+              </tr>
+              <tr>
+                <td style="padding: 2.5px 0; font-size: 7.2pt; color: #64748b; font-weight: 600; vertical-align: top;">Asal Sekolah / Jurusan</td>
+                <td style="padding: 2.5px 4px; font-size: 7.2pt; color: #64748b; vertical-align: top;">:</td>
+                <td style="padding: 2.5px 0; font-size: 7.3pt; color: #0f172a; font-weight: 700; vertical-align: top; line-height: 1.35;">${student.school} &bull; ${student.major}</td>
+              </tr>
+              <tr>
+                <td style="padding: 2.5px 0; font-size: 7.2pt; color: #64748b; font-weight: 600; vertical-align: top;">Target Posisi &amp; Fisik</td>
+                <td style="padding: 2.5px 4px; font-size: 7.2pt; color: #64748b; vertical-align: top;">:</td>
+                <td style="padding: 2.5px 0; font-size: 7.3pt; color: #0f172a; font-weight: 700; vertical-align: top;">${rolePretty} &nbsp;&bull;&nbsp; TB/BB: ${student.height ? `${student.height} cm` : '-'} / ${student.weight ? `${student.weight} kg` : '-'}</td>
+              </tr>
+              <tr>
+                <td style="padding: 2.5px 0; font-size: 7.2pt; color: #64748b; font-weight: 600; vertical-align: top;">Perusahaan Sasaran</td>
+                <td style="padding: 2.5px 4px; font-size: 7.2pt; color: #64748b; vertical-align: top;">:</td>
+                <td style="padding: 2.5px 0; font-size: 7.2pt; color: #0f172a; font-weight: 700; vertical-align: top; line-height: 1.35;">${student.targetCompany || 'Industri Manufaktur Otomotif / Elektronika'}</td>
+              </tr>
+              <tr>
+                <td style="padding: 2.5px 0; font-size: 7.2pt; color: #64748b; font-weight: 600; vertical-align: top;">Kontak WhatsApp</td>
+                <td style="padding: 2.5px 4px; font-size: 7.2pt; color: #64748b; vertical-align: top;">:</td>
+                <td style="padding: 2.5px 0; font-size: 7.3pt; color: #0f172a; font-weight: 700; vertical-align: top;">${student.phone}</td>
+              </tr>
+            </table>
+          </div>
+
+          <!-- Right: Executive Verdict & Score Card -->
+          <div style="background: ${statusBg}; border: 1.5px solid ${statusBorder}; border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; text-align: center;">
+            <div style="font-size: 6.4pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: #475569;">
+              ${evalReport.isCompleteEnough ? 'Skor Komposit Berbobot' : 'Skor Sementara (' + evalReport.coreCompletedCount + '/6)'}
+            </div>
+            <div style="margin: 4px 0;">
+              <span style="font-size: 27pt; font-weight: 800; color: ${statusColor}; line-height: 1.05;">${hasAnyTest ? compositeScore : '—'}</span>
+              ${hasAnyTest ? `<span style="font-size: 9pt; font-weight: 700; color: #64748b;"> / 100</span>` : ''}
+            </div>
+            <div>
+              <span style="display: inline-block; padding: 4px 10px; border-radius: 999px; background: ${statusColor}; color: #ffffff; font-size: 6.8pt; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; line-height: 1.2;">
+                ${displayStatus}
+              </span>
+              <div style="font-size: 6.2pt; color: #475569; margin-top: 5px; font-weight: 600;">
+                ${evalReport.isCompleteEnough ? 'Memenuhi syarat minimum ≥ 4/6 dimensi' : 'Minimal 4/6 dimensi untuk status final'}
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <!-- BIODATA SISWA -->
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 5px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px;">
-        <tr>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #475569; font-weight: 600; width: 18%;">Nama Lengkap</td>
-          <td style="padding: 2.5px 2px; font-size: 7.5pt; color: #64748b; width: 2%;">:</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #0f172a; font-weight: 800; width: 30%;">${student.name}</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #475569; font-weight: 600; width: 18%;">Asal Sekolah</td>
-          <td style="padding: 2.5px 2px; font-size: 7.5pt; color: #64748b; width: 2%;">:</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #0f172a; font-weight: 800; width: 30%;">${student.school}</td>
-        </tr>
-        <tr>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #475569; font-weight: 600;">NIS / ID Peserta</td>
-          <td style="padding: 2.5px 2px; font-size: 7.5pt; color: #64748b;">:</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #0f172a; font-weight: 800;">${student.id}</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #475569; font-weight: 600;">Kompetensi Keahlian</td>
-          <td style="padding: 2.5px 2px; font-size: 7.5pt; color: #64748b;">:</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #0f172a; font-weight: 800;">${student.major}</td>
-        </tr>
-        <tr>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #475569; font-weight: 600;">No. WhatsApp</td>
-          <td style="padding: 2.5px 2px; font-size: 7.5pt; color: #64748b;">:</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #0f172a; font-weight: 800;">${student.phone}</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #475569; font-weight: 600;">Target Posisi</td>
-          <td style="padding: 2.5px 2px; font-size: 7.5pt; color: #64748b;">:</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #0f172a; font-weight: 800; text-transform: capitalize;">${student.targetRole}</td>
-        </tr>
-        <tr>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #475569; font-weight: 600;">Perusahaan Sasaran</td>
-          <td style="padding: 2.5px 2px; font-size: 7.5pt; color: #64748b;">:</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #0f172a; font-weight: 800;">${student.targetCompany || 'Industri Manufaktur Otomotif / Elektronika'}</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #475569; font-weight: 600;">Tinggi / Berat Badan</td>
-          <td style="padding: 2.5px 2px; font-size: 7.5pt; color: #64748b;">:</td>
-          <td style="padding: 2.5px 5px; font-size: 7.5pt; color: #0f172a; font-weight: 800;">${student.height ? `${student.height} cm` : '-'} / ${student.weight ? `${student.weight} kg` : '-'}</td>
-        </tr>
-      </table>
-
-      <!-- STATUS KELAYAKAN HASIL AKHIR -->
-      <div style="border: 1.5px solid ${statusColor}; background-color: ${statusBg}; padding: 4px 8px; border-radius: 5px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
+        <!-- TABEL 6 DIMENSI ASESMEN -->
         <div>
-          <span style="font-size: 6.5pt; font-weight: 800; color: #64748b; text-transform: uppercase; display: block;">Hasil Keputusan Asesmen:</span>
-          <span style="display: inline-block; font-weight: 900; font-size: 9.5pt; color: ${statusColor}; text-transform: uppercase; letter-spacing: 0.5px;">${displayStatus}</span>
-        </div>
-        <div style="text-align: right;">
-          <span style="font-size: 6.5pt; font-weight: 800; color: #64748b; text-transform: uppercase; display: block;">${evalReport.isCompleteEnough ? 'Skor Komposit Terbobot:' : 'Skor Sementara (' + evalReport.coreCompletedCount + '/6 Dimensi):'}</span>
-          <span style="font-size: 13pt; font-weight: 900; color: ${statusColor};">${hasAnyTest ? compositeScore : '-'} <span style="font-size: 7pt; color: #64748b;">${hasAnyTest ? '/ 100' : ''}</span></span>
-        </div>
-      </div>
-
-      <!-- TABEL NILAI 6 ASPEK UJIAN SELEKSI INDUSTRI -->
-      <div style="font-size: 7.8pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; border-left: 3.5px solid #0284c7; padding-left: 6px; margin: 5px 0 3px 0;">
-        Rekapitulasi Nilai 6 Modul Ujian Seleksi Kesiapan Kerja Industri
-      </div>
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 5px;">
-        <thead>
-          <tr style="background-color: #f1f5f9;">
-            <th style="width: 4%; border: 1px solid #cbd5e1; padding: 3px 5px; font-size: 7pt; font-weight: 800; text-align: center;">No</th>
-            <th style="width: 38%; border: 1px solid #cbd5e1; padding: 3px 5px; font-size: 7pt; font-weight: 800; text-align: left;">Aspek Uji / Modul Tes</th>
-            <th style="width: 18%; border: 1px solid #cbd5e1; padding: 3px 5px; font-size: 7pt; font-weight: 800; text-align: center;">Hasil &amp; Capaian</th>
-            <th style="width: 17%; border: 1px solid #cbd5e1; padding: 3px 5px; font-size: 7pt; font-weight: 800; text-align: center;">Standar Industri</th>
-            <th style="width: 23%; border: 1px solid #cbd5e1; padding: 3px 5px; font-size: 7pt; font-weight: 800; text-align: left;">Status Kelayakan</th>
-          </tr>
-        </thead>
-        <tbody>
-          <!-- 1. Kraepelin -->
-          <tr>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 700;">1</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;">
-              <strong style="color: #0f172a;">Tes Kraepelin &amp; Pauli</strong><br/>
-              <span style="font-size: 6.2pt; color: #64748b;">Kecepatan, Ritme &amp; Daya Tahan Kerja Shift</span>
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 800; color: #0284c7;">
-              ${student.kraepelinScore ? `${kraepelinPanker}<br/><span style="font-size: 6.2pt; font-weight: 600;">Akurasi: ${kraepelinJanker}</span>` : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 6.5pt; text-align: center; color: #475569;">≥ 14.0 angk/mnt<br/>Akurasi ≥ 90%</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;"><strong style="color: ${tierColor(evalReport.dimensions.kraepelin.tier)};">${kraepelinGrade}</strong></td>
-          </tr>
-
-          <!-- 2. QC -->
-          <tr style="background-color: #f8fafc;">
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 700;">2</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;">
-              <strong style="color: #0f172a;">Ketelitian Kode QC</strong><br/>
-              <span style="font-size: 6.2pt; color: #64748b;">Speed Match 45s &amp; Deteksi Cacat Produk (NG)</span>
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.qc.tier)};">
-              ${evalReport.dimensions.qc.tested ? qcAccuracy : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 6.5pt; text-align: center; color: #475569;">Bobot ${Math.round(evalReport.roleWeights.qc * 100)}%<br/>Min. ≥ 70%</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;"><strong style="color: ${tierColor(evalReport.dimensions.qc.tier)};">${qcStatus}</strong></td>
-          </tr>
-
-          <!-- 3. Matematika Dasar -->
-          <tr>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 700;">3</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;">
-              <strong style="color: #0f172a;">Matematika Dasar</strong><br/>
-              <span style="font-size: 6.2pt; color: #64748b;">Kabataku, Persentase, Aljabar &amp; Soal Cerita Line</span>
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.math.tier)};">
-              ${evalReport.dimensions.math.tested ? mathScore : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 6.5pt; text-align: center; color: #475569;">Bobot ${Math.round(evalReport.roleWeights.math * 100)}%<br/>Min. ≥ 65 / 100</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;"><strong style="color: ${tierColor(evalReport.dimensions.math.tier)};">${mathStatus}</strong></td>
-          </tr>
-
-          <!-- 4. Perkalian Kilat -->
-          <tr style="background-color: #f8fafc;">
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 700;">4</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;">
-              <strong style="color: #0f172a;">Tabel Perkalian Kilat</strong><br/>
-              <span style="font-size: 6.2pt; color: #64748b;">Refleks &amp; Ketepatan Hitung Matriks 120 Detik (50% Kecepatan + 50% Akurasi)</span>
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.multiplication.tier)};">
-              ${evalReport.dimensions.multiplication.tested ? `${multAcc}<br/><span style="font-size: 6.2pt; font-weight: 600;">${multDetail}</span>` : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 6.5pt; text-align: center; color: #475569;">Bobot ${Math.round(evalReport.roleWeights.multiplication * 100)}%<br/>Target 35 soal</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;"><strong style="color: ${tierColor(evalReport.dimensions.multiplication.tier)};">${multStatus}</strong></td>
-          </tr>
-
-          <!-- 5. Psikotes & Penalaran -->
-          <tr>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 700;">5</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;">
-              <strong style="color: #0f172a;">Psikotes &amp; Penalaran</strong><br/>
-              <span style="font-size: 6.2pt; color: #64748b;">Sinonim, Antonim, Analogi &amp; Silogisme K3/SOP</span>
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.psychotest.tier)};">
-              ${evalReport.dimensions.psychotest.tested ? psychotestScore : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 6.5pt; text-align: center; color: #475569;">Bobot ${Math.round(evalReport.roleWeights.psychotest * 100)}%<br/>Min. ≥ 65 / 100</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;"><strong style="color: ${tierColor(evalReport.dimensions.psychotest.tier)};">${psychotestStatus}</strong></td>
-          </tr>
-
-          <!-- 6. Mekanika Bennett -->
-          <tr style="background-color: #f8fafc;">
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 700;">6</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;">
-              <strong style="color: #0f172a;">Mekanika Bennett</strong><br/>
-              <span style="font-size: 6.2pt; color: #64748b;">Prinsip Mekanik: Roda Gigi, Katrol, Tuas &amp; Fluida</span>
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.mechanical.tier)};">
-              ${evalReport.dimensions.mechanical.tested ? mechanicalScore : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 6.5pt; text-align: center; color: #475569;">Bobot ${Math.round(evalReport.roleWeights.mechanical * 100)}%<br/>Min. ≥ 65 / 100</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;"><strong style="color: ${tierColor(evalReport.dimensions.mechanical.tier)};">${mechanicalStatus}</strong></td>
-          </tr>
-
-          ${evalReport.hasInterview ? `
-          <tr>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 700;">+</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;">
-              <strong style="color: #0f172a;">Wawancara AI HRD (Modul Tambahan)</strong><br/>
-              <span style="font-size: 6.2pt; color: #64748b;">Probabilitas Lolos, Komunikasi, Etika &amp; STAR</span>
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.interview.tier)};">
-              ${interviewScore}
-            </td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 6.5pt; text-align: center; color: #475569;">Opsional (+15%)<br/>Min. ≥ 65%</td>
-            <td style="border: 1px solid #cbd5e1; padding: 2.5px 5px; font-size: 7.2pt;"><strong style="color: ${tierColor(evalReport.dimensions.interview.tier)};">${interviewStatus}</strong></td>
-          </tr>` : ''}
-        </tbody>
-      </table>
-
-      <!-- CATATAN ASESOR -->
-      <div style="font-size: 8pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; border-left: 3.5px solid #0284c7; padding-left: 6px; margin: 6px 0 4px 0;">
-        Catatan Asesor & Rekomendasi Penempatan Kerja
-      </div>
-      <div style="border: 1px solid #e2e8f0; background: #fafafa; padding: 5px 8px; border-radius: 4px; font-size: 7.2pt; color: #334155; margin-bottom: 7px; line-height: 1.3;">
-        ${hasCompletedTests ? `
-          <strong>Analisis Kompetensi Siswa:</strong> ${
-            isLolosUnggul
-              ? `Kandidat mencapai kualifikasi <strong>Lolos Unggul (Grade A)</strong> dengan skor komposit berbobot posisi (${compositeScore}/100) dari ${evalReport.coreCompletedCount}/6 dimensi utama. Memiliki ketahanan ritme kerja, kepatuhan SOP, dan daya tanggap instruksi yang sangat siap untuk lini industri.`
-              : isLolosStandar
-              ? `Kandidat mencapai kualifikasi <strong>Lolos Standar (Grade B)</strong> dengan skor komposit berbobot posisi (${compositeScore}/100) dari ${evalReport.coreCompletedCount}/6 dimensi utama. Memenuhi ambang batas minimum industri (≥ 65.0) dan siap mengikuti seleksi rekrutmen kerja.`
-              : `Kandidat saat ini berstatus <strong>Perlu Latihan (Grade C)</strong> dengan skor komposit berbobot posisi (${compositeScore}/100). Direkomendasikan mengikuti pembinaan terarah dan uji ulang sebelum seleksi resmi.`
-          }${evalReport.knockOutNote ? `<br/><strong style="color:#b45309;">Catatan Evaluasi (Knock-Out):</strong> ${evalReport.knockOutNote}` : ''}<br/>
-          <strong>Rekomendasi Penempatan:</strong> Prioritas Penempatan pada Divisi <em>${placementLabel}</em> (${student.targetCompany || 'Industri Otomotif / Elektronik'}).
-        ` : hasAnyTest ? `
-          <strong>Analisis Kompetensi Sementara:</strong> Kandidat baru menyelesaikan <strong>${evalReport.coreCompletedCount} dari 6 dimensi utama</strong> (skor sementara: ${compositeScore}/100). Agar penilaian objektif dan adil, status kelulusan resmi baru diterbitkan setelah minimal <strong>4 dari 6 dimensi utama</strong> selesai dikerjakan.<br/>
-          <strong>Saran Tindak Lanjut:</strong> Lanjutkan pengerjaan modul tes yang masih kosong agar rapor resmi dan rekomendasi penempatan <strong>${placementLabel}</strong> dapat diterbitkan penuh.
-        ` : `
-          <strong>Analisis Kompetensi Siswa:</strong> Kandidat baru terdaftar di platform dan belum menyelesaikan modul tes seleksi psikometrik/kompetensi industri.<br/>
-          <strong>Rekomendasi Penempatan:</strong> Siswa disarankan untuk menyelesaikan modul tes (Kraepelin, QC, Matematika Dasar, Perkalian Kilat, Psikotes SOP, dan Mekanika Bennett) agar rekomendasi penempatan kerja industri otomatis terbit.
-        `}
-      </div>
-
-      <!-- LEMBAR PENGESAHAN -->
-      <div style="display: flex; justify-content: space-between; margin-top: 6px; page-break-inside: avoid;">
-        <div style="width: 44%; text-align: center; font-size: 7.8pt;">
-          <div>Mengetahui & Memvalidasi,</div>
-          <div style="font-weight: 700; color: #475569;">${signer?.title || 'Koordinator BKK / Hubinmas'}</div>
-          <div style="height: 44px; display: flex; align-items: center; justify-content: center; margin: 2px 0;">
-            <svg style="width: 44px; height: 44px; opacity: 0.85;" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="50" cy="50" r="46" stroke="#0284c7" stroke-width="3" stroke-dasharray="6 3"/>
-              <circle cx="50" cy="50" r="38" stroke="#0284c7" stroke-width="1.5"/>
-              <text x="50" y="38" font-size="7" font-weight="900" fill="#0284c7" text-anchor="middle">BURSA KERJA KHUSUS</text>
-              <text x="50" y="52" font-size="10" font-weight="900" fill="#0284c7" text-anchor="middle">★ VALID ★</text>
-              <text x="50" y="66" font-size="7" font-weight="900" fill="#0284c7" text-anchor="middle">SMK SIAP KERJA</text>
-            </svg>
+          <div style="font-size: 7.8pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #0f172a; border-left: 4px solid #0270c7; padding-left: 8px; margin-bottom: 7px;">
+            Rekapitulasi Nilai 6 Dimensi Asesmen Standar Industri
           </div>
-          <div style="font-weight: 800; font-size: 8pt; text-decoration: underline; color: #0f172a;">${signer?.name ? signer.name : '( .................................................. )'}</div>
-          <div style="font-size: 6.8pt; color: #64748b; margin-top: 1px;">${signer?.nip ? `NIP. ${signer.nip}` : signer?.name ? `${signer.title || 'Koordinator BKK'} • ${student.school}` : `NIP. ..................................................`}</div>
-          <div style="font-size: 6.8pt; color: #64748b;">${student.school}</div>
+          <table style="width: 100%; border-collapse: collapse; border: 1px solid #cbd5e1;">
+            <thead>
+              <tr style="background-color: #0f172a; color: #ffffff;">
+                <th style="width: 5%; padding: 7px 6px; font-size: 6.8pt; font-weight: 700; text-align: center; border-right: 1px solid #334155;">No</th>
+                <th style="width: 39%; padding: 7px 9px; font-size: 6.8pt; font-weight: 700; text-align: left; border-right: 1px solid #334155;">Aspek Uji / Modul Tes</th>
+                <th style="width: 18%; padding: 7px 8px; font-size: 6.8pt; font-weight: 700; text-align: center; border-right: 1px solid #334155;">Hasil &amp; Capaian</th>
+                <th style="width: 17%; padding: 7px 8px; font-size: 6.8pt; font-weight: 700; text-align: center; border-right: 1px solid #334155;">Bobot &amp; Standar</th>
+                <th style="width: 21%; padding: 7px 8px; font-size: 6.8pt; font-weight: 700; text-align: center;">Status Kelayakan</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- 1. Kraepelin -->
+              <tr style="background-color: #ffffff; border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 7px 6px; font-size: 7.4pt; text-align: center; font-weight: 800; color: #475569; border-right: 1px solid #e2e8f0;">1</td>
+                <td style="padding: 7px 9px; font-size: 7.4pt; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong style="color: #0f172a;">Tes Kraepelin &amp; Pauli</strong><br/>
+                  <span style="font-size: 6.3pt; color: #64748b;">50% Kecepatan (Panker) + 50% Ketelitian (Janker)</span>
+                </td>
+                <td style="padding: 7px 8px; font-size: 7.4pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.kraepelin.tier)}; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  ${evalReport.dimensions.kraepelin.tested ? `${kraepelinPanker}<br/><span style="font-size: 6.2pt; font-weight: 600; color: #475569;">Akurasi ${kraepelinJanker} &middot; Indeks ${evalReport.dimensions.kraepelin.normalizedScore}</span>` : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
+                </td>
+                <td style="padding: 7px 8px; font-size: 6.5pt; text-align: center; color: #475569; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong>Bobot ${Math.round(evalReport.roleWeights.kraepelin * 100)}%</strong><br/>Min. Indeks ≥ 65
+                </td>
+                <td style="padding: 7px 8px; text-align: center;">${statusPillHtml(kraepelinGrade, evalReport.dimensions.kraepelin.tier)}</td>
+              </tr>
+
+              <!-- 2. QC -->
+              <tr style="background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 7px 6px; font-size: 7.4pt; text-align: center; font-weight: 800; color: #475569; border-right: 1px solid #e2e8f0;">2</td>
+                <td style="padding: 7px 9px; font-size: 7.4pt; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong style="color: #0f172a;">Ketelitian Kode QC</strong><br/>
+                  <span style="font-size: 6.3pt; color: #64748b;">Speed Match 45s &amp; Deteksi Cacat Produk (NG)</span>
+                </td>
+                <td style="padding: 7px 8px; font-size: 7.4pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.qc.tier)}; border-right: 1px solid #e2e8f0;">
+                  ${evalReport.dimensions.qc.tested ? qcAccuracy : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
+                </td>
+                <td style="padding: 7px 8px; font-size: 6.5pt; text-align: center; color: #475569; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong>Bobot ${Math.round(evalReport.roleWeights.qc * 100)}%</strong><br/>Min. ≥ 70%
+                </td>
+                <td style="padding: 7px 8px; text-align: center;">${statusPillHtml(qcStatus, evalReport.dimensions.qc.tier)}</td>
+              </tr>
+
+              <!-- 3. Matematika Dasar -->
+              <tr style="background-color: #ffffff; border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 7px 6px; font-size: 7.4pt; text-align: center; font-weight: 800; color: #475569; border-right: 1px solid #e2e8f0;">3</td>
+                <td style="padding: 7px 9px; font-size: 7.4pt; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong style="color: #0f172a;">Matematika Dasar</strong><br/>
+                  <span style="font-size: 6.3pt; color: #64748b;">Kabataku, Persentase, Aljabar &amp; Soal Cerita Line</span>
+                </td>
+                <td style="padding: 7px 8px; font-size: 7.4pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.math.tier)}; border-right: 1px solid #e2e8f0;">
+                  ${evalReport.dimensions.math.tested ? mathScore : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
+                </td>
+                <td style="padding: 7px 8px; font-size: 6.5pt; text-align: center; color: #475569; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong>Bobot ${Math.round(evalReport.roleWeights.math * 100)}%</strong><br/>Min. ≥ 65 / 100
+                </td>
+                <td style="padding: 7px 8px; text-align: center;">${statusPillHtml(mathStatus, evalReport.dimensions.math.tier)}</td>
+              </tr>
+
+              <!-- 4. Perkalian Kilat -->
+              <tr style="background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 7px 6px; font-size: 7.4pt; text-align: center; font-weight: 800; color: #475569; border-right: 1px solid #e2e8f0;">4</td>
+                <td style="padding: 7px 9px; font-size: 7.4pt; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong style="color: #0f172a;">Tabel Perkalian Kilat</strong><br/>
+                  <span style="font-size: 6.3pt; color: #64748b;">Matriks 120s (50% Kecepatan + 50% Akurasi)</span>
+                </td>
+                <td style="padding: 7px 8px; font-size: 7.4pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.multiplication.tier)}; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  ${evalReport.dimensions.multiplication.tested ? `${multAcc}<br/><span style="font-size: 6.2pt; font-weight: 600; color: #475569;">${multDetail}</span>` : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
+                </td>
+                <td style="padding: 7px 8px; font-size: 6.5pt; text-align: center; color: #475569; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong>Bobot ${Math.round(evalReport.roleWeights.multiplication * 100)}%</strong><br/>Target 35 soal
+                </td>
+                <td style="padding: 7px 8px; text-align: center;">${statusPillHtml(multStatus, evalReport.dimensions.multiplication.tier)}</td>
+              </tr>
+
+              <!-- 5. Psikotes & Penalaran -->
+              <tr style="background-color: #ffffff; border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 7px 6px; font-size: 7.4pt; text-align: center; font-weight: 800; color: #475569; border-right: 1px solid #e2e8f0;">5</td>
+                <td style="padding: 7px 9px; font-size: 7.4pt; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong style="color: #0f172a;">Psikotes &amp; Penalaran</strong><br/>
+                  <span style="font-size: 6.3pt; color: #64748b;">Sinonim, Antonim, Analogi &amp; Silogisme K3/SOP</span>
+                </td>
+                <td style="padding: 7px 8px; font-size: 7.4pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.psychotest.tier)}; border-right: 1px solid #e2e8f0;">
+                  ${evalReport.dimensions.psychotest.tested ? psychotestScore : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
+                </td>
+                <td style="padding: 7px 8px; font-size: 6.5pt; text-align: center; color: #475569; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong>Bobot ${Math.round(evalReport.roleWeights.psychotest * 100)}%</strong><br/>Min. ≥ 65 / 100
+                </td>
+                <td style="padding: 7px 8px; text-align: center;">${statusPillHtml(psychotestStatus, evalReport.dimensions.psychotest.tier)}</td>
+              </tr>
+
+              <!-- 6. Mekanika Bennett -->
+              <tr style="background-color: #f8fafc;${evalReport.hasInterview ? ' border-bottom: 1px solid #e2e8f0;' : ''}">
+                <td style="padding: 7px 6px; font-size: 7.4pt; text-align: center; font-weight: 800; color: #475569; border-right: 1px solid #e2e8f0;">6</td>
+                <td style="padding: 7px 9px; font-size: 7.4pt; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong style="color: #0f172a;">Mekanika Bennett</strong><br/>
+                  <span style="font-size: 6.3pt; color: #64748b;">Prinsip Mekanik: Roda Gigi, Katrol, Tuas &amp; Fluida</span>
+                </td>
+                <td style="padding: 7px 8px; font-size: 7.4pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.mechanical.tier)}; border-right: 1px solid #e2e8f0;">
+                  ${evalReport.dimensions.mechanical.tested ? mechanicalScore : '<span style="color:#94a3b8; font-weight:600;">Belum Tes</span>'}
+                </td>
+                <td style="padding: 7px 8px; font-size: 6.5pt; text-align: center; color: #475569; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong>Bobot ${Math.round(evalReport.roleWeights.mechanical * 100)}%</strong><br/>Min. ≥ 65 / 100
+                </td>
+                <td style="padding: 7px 8px; text-align: center;">${statusPillHtml(mechanicalStatus, evalReport.dimensions.mechanical.tier)}</td>
+              </tr>
+
+              ${evalReport.hasInterview ? `
+              <tr style="background-color: #f0f9ff;">
+                <td style="padding: 7px 6px; font-size: 7.4pt; text-align: center; font-weight: 800; color: #0270c7; border-right: 1px solid #e2e8f0;">+</td>
+                <td style="padding: 7px 9px; font-size: 7.4pt; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong style="color: #0f172a;">Wawancara AI HRD (Modul Tambahan)</strong><br/>
+                  <span style="font-size: 6.3pt; color: #64748b;">Probabilitas Lolos, Komunikasi, Etika &amp; STAR</span>
+                </td>
+                <td style="padding: 7px 8px; font-size: 7.4pt; text-align: center; font-weight: 800; color: ${tierColor(evalReport.dimensions.interview.tier)}; border-right: 1px solid #e2e8f0;">
+                  ${interviewScore}
+                </td>
+                <td style="padding: 7px 8px; font-size: 6.5pt; text-align: center; color: #475569; border-right: 1px solid #e2e8f0; line-height: 1.35;">
+                  <strong>Opsional (+15%)</strong><br/>Min. ≥ 65%
+                </td>
+                <td style="padding: 7px 8px; text-align: center;">${statusPillHtml(interviewStatus, evalReport.dimensions.interview.tier)}</td>
+              </tr>` : ''}
+            </tbody>
+          </table>
         </div>
 
-        <div style="width: 44%; text-align: center; font-size: 7.8pt;">
-          <div>Diterbitkan di Karawang, ${printDate}</div>
-          <div style="font-weight: 700; color: #475569;">Platform Owner & Tim Asesor</div>
-          <div style="height: 44px; display: flex; align-items: center; justify-content: center; margin: 2px 0;">
-            <svg style="width: 44px; height: 44px; opacity: 0.9;" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="50" cy="50" r="46" stroke="#059669" stroke-width="3"/>
-              <circle cx="50" cy="50" r="38" stroke="#059669" stroke-width="1.5"/>
-              <text x="50" y="38" font-size="7.5" font-weight="900" fill="#059669" text-anchor="middle">BUATDIGITAL.ID</text>
-              <text x="50" y="52" font-size="8.5" font-weight="900" fill="#059669" text-anchor="middle">★ TERVERIFIKASI ★</text>
-              <text x="50" y="66" font-size="7" font-weight="900" fill="#059669" text-anchor="middle">SIAP MASUK KERJA</text>
-            </svg>
+        <!-- PROFIL VISUAL KOMPETENSI (HORIZONTAL BAR SNAPSHOT) -->
+        <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 11px 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <span style="font-size: 7.4pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a;">
+              Visualisasi Profil Kompetensi (Garis Patokan: 65)
+            </span>
+            <span style="font-size: 6.4pt; font-weight: 700; color: #64748b;">
+              <span style="color:#059669;">■</span> Unggul &nbsp;
+              <span style="color:#0284c7;">■</span> Standar &nbsp;
+              <span style="color:#d97706;">■</span> Perlu Latihan
+            </span>
           </div>
-          <div style="font-weight: 800; font-size: 8pt; text-decoration: underline; color: #0f172a;">Enjang Jahrudin, S.M.</div>
-          <div style="font-size: 6.8pt; color: #64748b; margin-top: 1px;">Founder & CEO BuatDigital.id</div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px;">
+            ${barItems.map((b) => {
+              const pct = b.score !== null ? Math.max(0, Math.min(100, b.score)) : 0;
+              return `
+                <div>
+                  <div style="display: flex; justify-content: space-between; font-size: 6.8pt; font-weight: 700; color: #334155; margin-bottom: 3px;">
+                    <span>${b.title} <span style="color:#64748b;font-weight:600;">(${b.weightPct}%)</span></span>
+                    <span style="color:${tierColor(b.tier)};">${b.score !== null ? `${b.score}/100` : 'Belum Tes'}</span>
+                  </div>
+                  <div style="height: 7px; background: #e2e8f0; border-radius: 999px; position: relative; overflow: hidden;">
+                    <div style="width: ${pct}%; height: 100%; background: ${barFillColor(b.tier)}; border-radius: 999px;"></div>
+                    <div style="position: absolute; left: 65%; top: 0; bottom: 0; width: 1.5px; background: #0f172a; opacity: 0.4;"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
         </div>
+
+        <!-- CATATAN ASESOR & REKOMENDASI -->
+        <div>
+          <div style="font-size: 7.8pt; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #0f172a; border-left: 4px solid #0270c7; padding-left: 8px; margin-bottom: 6px;">
+            Catatan Asesor &amp; Rekomendasi Penempatan Kerja
+          </div>
+          <div style="border: 1px solid #cbd5e1; border-left: 4px solid ${statusBorder}; background: #ffffff; padding: 10px 14px; border-radius: 8px; font-size: 7.3pt; color: #334155; line-height: 1.5;">
+            ${hasCompletedTests ? `
+              <div><strong>Analisis Kompetensi:</strong> ${
+                isLolosUnggul
+                  ? `Kandidat mencapai kualifikasi <strong>Lolos Unggul (Grade A)</strong> dengan skor komposit berbobot posisi <strong>${compositeScore}/100</strong> dari ${evalReport.coreCompletedCount}/6 dimensi utama. Memiliki ketahanan ritme kerja, kepatuhan SOP, dan daya tanggap instruksi yang sangat siap untuk lini industri.`
+                  : isLolosStandar
+                  ? `Kandidat mencapai kualifikasi <strong>Lolos Standar (Grade B)</strong> dengan skor komposit berbobot posisi <strong>${compositeScore}/100</strong> dari ${evalReport.coreCompletedCount}/6 dimensi utama. Memenuhi ambang batas minimum industri (≥ 65.0) dan siap mengikuti tahapan seleksi resmi.`
+                  : `Kandidat saat ini berstatus <strong>Perlu Latihan (Grade C)</strong> dengan skor komposit berbobot posisi <strong>${compositeScore}/100</strong>. Direkomendasikan mengikuti pembinaan terarah dan uji ulang sebelum diajukan ke seleksi resmi.`
+              }</div>
+              ${evalReport.knockOutNote ? `<div style="margin-top: 4px; color: #b45309;"><strong>Catatan Evaluasi (Knock-Out):</strong> ${evalReport.knockOutNote}</div>` : ''}
+              <div style="margin-top: 4px;"><strong>Prioritas Penempatan:</strong> Divisi <em>${placementLabel}</em> (${student.targetCompany || 'Industri Otomotif / Elektronik'}).</div>
+            ` : hasAnyTest ? `
+              <div><strong>Analisis Sementara:</strong> Kandidat baru menyelesaikan <strong>${evalReport.coreCompletedCount} dari 6 dimensi utama</strong> (skor sementara: <strong>${compositeScore}/100</strong>). Demi penilaian yang adil dan objektif, status kelulusan resmi baru diterbitkan setelah minimal <strong>4 dari 6 dimensi utama</strong> selesai dikerjakan.</div>
+              <div style="margin-top: 4px;"><strong>Tindak Lanjut:</strong> Lanjutkan pengerjaan modul tes yang masih kosong agar rapor resmi dan rekomendasi penempatan <strong>${placementLabel}</strong> dapat diterbitkan penuh.</div>
+            ` : `
+              <div><strong>Analisis Kompetensi:</strong> Kandidat baru terdaftar dan belum menyelesaikan modul asesmen industri.</div>
+              <div style="margin-top: 4px;"><strong>Tindak Lanjut:</strong> Kerjakan modul Kraepelin, QC, Matematika Dasar, Perkalian Kilat, Psikotes SOP, dan Mekanika Bennett agar analisis penempatan otomatis diterbitkan.</div>
+            `}
+          </div>
+        </div>
+
+        <!-- LEMBAR PENGESAHAN (EXPLICIT SIGNATURE LINES + SEALS) -->
+        <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto; padding-top: 10px;">
+          <div style="width: 42%; text-align: center; font-size: 7.4pt;">
+            <div style="color: #475569;">Mengetahui &amp; Memvalidasi,</div>
+            <div style="font-weight: 700; color: #0f172a; margin-top: 1px;">${signer?.title || 'Koordinator BKK / Hubinmas'}</div>
+            <div style="height: 58px; display: flex; align-items: center; justify-content: center; margin: 4px 0;">
+              <svg style="width: 54px; height: 54px; opacity: 0.85;" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="46" stroke="#0270c7" stroke-width="3" stroke-dasharray="6 3"/>
+                <circle cx="50" cy="50" r="38" stroke="#0270c7" stroke-width="1.5"/>
+                <text x="50" y="38" font-size="6.8" font-weight="900" fill="#0270c7" text-anchor="middle">BURSA KERJA KHUSUS</text>
+                <text x="50" y="52" font-size="9.5" font-weight="900" fill="#0270c7" text-anchor="middle">★ VALID ★</text>
+                <text x="50" y="66" font-size="6.8" font-weight="900" fill="#0270c7" text-anchor="middle">SMK SIAP KERJA</text>
+              </svg>
+            </div>
+            <div style="border-top: 1.5px solid #0f172a; padding-top: 4px; font-weight: 800; font-size: 7.8pt; color: #0f172a; width: 88%; margin: 0 auto;">
+              ${signer?.name ? signer.name : 'Nama Koordinator BKK'}
+            </div>
+            <div style="font-size: 6.6pt; color: #64748b; margin-top: 2px;">
+              ${signer?.nip ? `NIP. ${signer.nip}` : signer?.name ? `${signer.title || 'Koordinator BKK'} &bull; ${student.school}` : 'NIP. ________________________'}
+            </div>
+            <div style="font-size: 6.5pt; color: #64748b;">${student.school}</div>
+          </div>
+
+          <div style="width: 42%; text-align: center; font-size: 7.4pt;">
+            <div style="color: #475569;">Diterbitkan di Karawang, ${printDate}</div>
+            <div style="font-weight: 700; color: #0f172a; margin-top: 1px;">Platform Owner &amp; Tim Asesor</div>
+            <div style="height: 58px; display: flex; align-items: center; justify-content: center; margin: 4px 0;">
+              <svg style="width: 54px; height: 54px; opacity: 0.9;" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="46" stroke="#059669" stroke-width="3"/>
+                <circle cx="50" cy="50" r="38" stroke="#059669" stroke-width="1.5"/>
+                <text x="50" y="38" font-size="7.2" font-weight="900" fill="#059669" text-anchor="middle">BUATDIGITAL.ID</text>
+                <text x="50" y="52" font-size="8.2" font-weight="900" fill="#059669" text-anchor="middle">★ TERVERIFIKASI ★</text>
+                <text x="50" y="66" font-size="6.8" font-weight="900" fill="#059669" text-anchor="middle">SIAP MASUK KERJA</text>
+              </svg>
+            </div>
+            <div style="border-top: 1.5px solid #0f172a; padding-top: 4px; font-weight: 800; font-size: 7.8pt; color: #0f172a; width: 88%; margin: 0 auto;">
+              Enjang Jahrudin, S.M.
+            </div>
+            <div style="font-size: 6.6pt; color: #64748b; margin-top: 2px;">Founder &amp; CEO BuatDigital.id</div>
+            <div style="font-size: 6.5pt; color: #64748b;">SMK &ndash; Siap Masuk Kerja</div>
+          </div>
+        </div>
+
       </div>
 
-      <!-- FOOTER STATIS — position:absolute agar selalu di bawah halaman A4 -->
-      <div style="position: absolute; bottom: 20px; left: 24px; right: 24px; border-top: 1px dashed #cbd5e1; padding-top: 4px; display: flex; justify-content: space-between; align-items: center; font-size: 6.5pt; color: #64748b;">
-        <span>Dokumen resmi hasil evaluasi otomatis platform <strong>SMK Siap Masuk Kerja</strong> • Powered by <strong>BuatDigital.id</strong> (www.buatdigital.id).</span>
-        <span>Rapor Hasil Seleksi • <strong>Halaman 1 dari 1 (1/1)</strong> • Diterbitkan: ${new Date().toLocaleString('id-ID')}</span>
+      <!-- CLEAN SINGLE-LINE FOOTER -->
+      <div style="border-top: 1px solid #e2e8f0; background: #f8fafc; padding: 9px 30px; display: flex; justify-content: space-between; align-items: center; font-size: 6.3pt; color: #64748b; white-space: nowrap;">
+        <span>Dokumen resmi hasil evaluasi otomatis platform <strong style="color:#0f172a;">SMK &ndash; Siap Masuk Kerja</strong> &bull; Powered by <strong style="color:#0f172a;">BuatDigital.id</strong></span>
+        <span>Halaman <strong style="color:#0f172a;">1 dari 1</strong> &bull; Dicetak: ${shortTimestamp}</span>
       </div>
-
     </div>
   `;
 }
 
 /**
- * DIRECT DOWNLOAD INDIVIDUAL STUDENT REPORT AS PDF (NO PRINT DIALOG)
+ * DIRECT DOWNLOAD INDIVIDUAL STUDENT REPORT AS ISOLATED A4 PDF (NO TAILWIND LEAK)
  */
 export async function downloadIndividualStudentReportPdf(student: RegisteredUser, signer?: SchoolSignerInfo): Promise<void> {
   const fileName = `Rapor_${student.id || 'Peserta'}_${(student.name || 'Siswa').replace(/\s+/g, '_')}.pdf`;
-  const htmlContent = generateIndividualStudentReportHtml(student, signer);
-
-  const opt = {
-    margin: [0, 0, 0, 0],
-    filename: fileName,
-    image: { type: 'jpeg', quality: 0.98 },
-    html2canvas: {
-      scale: 2,
-      useCORS: true,
-      letterRendering: true,
-      logging: false,
-      windowWidth: 794,
-      windowHeight: 1122
-    },
-    jsPDF: {
-      unit: 'mm',
-      format: 'a4',
-      orientation: 'portrait' as const,
-      compress: true
-    }
-  };
+  const innerHtml = generateIndividualStudentReportHtml(student, signer);
+  const fullHtml = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <title>${fileName}</title>
+  <style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { margin: 0; padding: 0; background: #ffffff; color: #0f172a; }
+  </style>
+</head>
+<body>${innerHtml}</body>
+</html>`;
 
   try {
-    // Pass HTML content string directly — DO NOT wrap in <!DOCTYPE html> (causes blank pages)
-    // html2pdf creates its own internal container div with the content as innerHTML
-    // @ts-ignore
-    await html2pdf().set(opt).from(htmlContent, 'string').save();
+    await exportIsolatedHtmlToPdf({
+      html: fullHtml,
+      filename: fileName,
+      widthPx: 794,
+      minHeightPx: 1122,
+      orientation: 'portrait',
+      rootClassName: 'rapor-pdf-root',
+    });
   } catch (err) {
-    console.warn('html2pdf failed, falling back to print dialog', err);
-    triggerPrint(`<!DOCTYPE html><html><head><meta charset="UTF-8"><style>*{box-sizing:border-box;margin:0;padding:0}body{background:#fff}</style></head><body>${htmlContent}</body></html>`, fileName.replace('.pdf', ''));
+    console.warn('Isolated PDF export failed, falling back to print dialog', err);
+    triggerPrint(fullHtml, fileName.replace('.pdf', ''));
   }
 }
 
