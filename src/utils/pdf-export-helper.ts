@@ -94,6 +94,14 @@ export async function exportIsolatedHtmlToPdf(opts: IsolatedPdfExportOptions): P
   wrapper.appendChild(rootBody);
   document.body.appendChild(wrapper);
 
+  // Belt-and-suspenders host-document fix so html2canvas FontMetrics.parseMetrics
+  // measures baseline accurately even if Tailwind Preflight sets `img { display: block }`.
+  const h2cMetricsFix = document.createElement('style');
+  h2cMetricsFix.setAttribute('data-h2c-fontmetrics-fix', '1');
+  h2cMetricsFix.textContent =
+    'img[src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"] { display: inline !important; }';
+  document.head.appendChild(h2cMetricsFix);
+
   try {
     await waitForFontsAndImages(rootBody);
 
@@ -171,20 +179,6 @@ export async function exportIsolatedHtmlToPdf(opts: IsolatedPdfExportOptions): P
                 clonedRoot.style.minHeight = `${minHeightPx}px`;
               }
             }
-
-            // Compensate html2canvas's known Plus Jakarta Sans downward baseline shift inside pill badges
-            // (applied strictly inside the PDF render clone so browser Preview & Vector Print stay native)
-            const h2cFixStyle = clonedDoc.createElement('style');
-            h2cFixStyle.setAttribute('data-isolated-pdf-style', '1');
-            h2cFixStyle.textContent = `
-              .cert-pdf-root .kicker { display: inline-block !important; line-height: 1 !important; padding-top: 2px !important; padding-bottom: 12px !important; }
-              .cert-pdf-root .role-highlight { display: inline-block !important; line-height: 1 !important; padding-top: 2px !important; padding-bottom: 14px !important; }
-              .cv-pdf-root .sk-pill { display: inline-block !important; line-height: 1 !important; padding-top: 1px !important; padding-bottom: 5px !important; }
-              .cv-pdf-root .year-pill { line-height: 1 !important; padding-top: 2px !important; padding-bottom: 8px !important; }
-              .cv-pdf-root .pill-head { line-height: 1 !important; padding-top: 2px !important; padding-bottom: 9px !important; }
-              .cv-pdf-root .split-accent-pill { line-height: 1 !important; padding-top: 1px !important; padding-bottom: 7px !important; }
-            `;
-            clonedDoc.head.appendChild(h2cFixStyle);
           },
         },
         jsPDF: { unit: 'mm', format: 'a4', orientation },
@@ -192,6 +186,9 @@ export async function exportIsolatedHtmlToPdf(opts: IsolatedPdfExportOptions): P
       .from(rootBody)
       .save();
   } finally {
+    if (document.head.contains(h2cMetricsFix)) {
+      document.head.removeChild(h2cMetricsFix);
+    }
     if (document.body.contains(wrapper)) {
       document.body.removeChild(wrapper);
     }
