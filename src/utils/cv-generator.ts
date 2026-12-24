@@ -1,7 +1,7 @@
-import html2pdf from 'html2pdf.js';
 import QRCode from 'qrcode';
 import { RegisteredUser } from './auth-storage';
 import { calculateCompositeScore, calculateOverallStatus } from './pdf-report-generator';
+import { exportIsolatedHtmlToPdf } from './pdf-export-helper';
 import { TargetRole } from '../types';
 
 export type CvTemplateId =
@@ -3304,56 +3304,21 @@ ${commonHead}
 }
 
 /**
- * Direct client-side PDF download via html2pdf.js (offscreen isolated light container)
+ * Direct client-side PDF download via isolated html2pdf.js capture (1:1 with preview iframe)
  */
 export async function downloadCvPdfDirect(cv: CvProfileData, user: RegisteredUser | null): Promise<void> {
   const waQrDataUrl = cv.showWaQrCode !== false ? await generateWhatsAppQrDataUrl(cv.phone) : '';
   const html = buildCvDocumentHtml(cv, user, { watermark: false, waQrDataUrl });
-  const parser = new DOMParser();
-  const parsedDoc = parser.parseFromString(html, 'text/html');
-
-  const wrapper = document.createElement('div');
-  wrapper.style.position = 'fixed';
-  wrapper.style.left = '-9999px';
-  wrapper.style.top = '0';
-  wrapper.style.width = '794px';
-  wrapper.style.background = '#ffffff';
-  wrapper.style.color = '#0f172a';
-  wrapper.style.zIndex = '-1';
-
-  const rootBody = document.createElement('div');
-  rootBody.className = 'cv-pdf-root';
-  rootBody.innerHTML = parsedDoc.body.innerHTML;
-
-  const styleTags = parsedDoc.head.querySelectorAll('style');
-  styleTags.forEach((st) => {
-    const clone = document.createElement('style');
-    clone.textContent = (st.textContent || '').replace(/\bbody\b/g, '.cv-pdf-root');
-    rootBody.prepend(clone);
-  });
-
-  wrapper.appendChild(rootBody);
-  document.body.appendChild(wrapper);
-
   const safeName = (cv.fullName || 'Kandidat').replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '');
   const filename = `CV_${safeName}_${cv.templateId}.pdf`;
 
-  try {
-    await (html2pdf as any)()
-      .set({
-        margin: [0, 0, 0, 0],
-        filename,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      })
-      .from(rootBody)
-      .save();
-  } finally {
-    if (document.body.contains(wrapper)) {
-      document.body.removeChild(wrapper);
-    }
-  }
+  await exportIsolatedHtmlToPdf({
+    html,
+    filename,
+    widthPx: 794,
+    orientation: 'portrait',
+    rootClassName: 'cv-pdf-root',
+  });
 }
 
 /**
