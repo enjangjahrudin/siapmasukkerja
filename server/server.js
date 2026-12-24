@@ -882,15 +882,15 @@ try {
 
       // Auto-recalculate & harmonize candidate overall_status with actual composite test scores
       try {
-        const [allCandidates] = await pool.query(`SELECT id, overall_status FROM users WHERE is_admin = FALSE OR is_admin IS NULL`);
+        const [allCandidates] = await pool.query(`SELECT id, target_role, overall_status FROM users WHERE is_admin = FALSE OR is_admin IS NULL`);
         const [allUserScores] = await pool.query(`SELECT user_id, test_type, score_details FROM test_scores ORDER BY id DESC`);
 
         let updatedCount = 0;
         for (const cand of allCandidates) {
           const userScores = allUserScores.filter(s => s.user_id === cand.id);
           const scores = extractUserScores(userScores);
-          const compStats = calculateCompositeScoreAndStatus(scores);
-          const correctStatus = scores.completed6Count > 0 ? compStats.overallStatus : (cand.overall_status === 'Lolos Unggul' ? 'Perlu Latihan' : (cand.overall_status || 'Perlu Latihan'));
+          const compStats = calculateCompositeScoreAndStatus(scores, cand.target_role);
+          const correctStatus = scores.completed6Count >= 4 ? compStats.overallStatus : 'Perlu Latihan';
 
           if (cand.overall_status !== correctStatus) {
             await pool.query('UPDATE users SET overall_status = ? WHERE id = ?', [correctStatus, cand.id]);
@@ -1370,7 +1370,7 @@ function extractUserScores(scoreRows) {
     });
   }
 
-  // Count active modules completed among all industrial tests
+  // Count strictly the 6 CORE industrial assessment dimensions (AI Interview counted separately)
   let completed6Count = 0;
   if (kraepelinScore) completed6Count++;
   if (qcAccuracy !== null) completed6Count++;
@@ -1378,7 +1378,6 @@ function extractUserScores(scoreRows) {
   if (multiplicationScore) completed6Count++;
   if (psychotestScore !== null) completed6Count++;
   if (mechanicalScore !== null) completed6Count++;
-  if (interviewScore !== null) completed6Count++;
 
   return {
     kraepelinScore,
@@ -1389,44 +1388,91 @@ function extractUserScores(scoreRows) {
     mechanicalScore,
     interviewScore,
     interviewRubric,
-    completed6Count
+    completed6Count,
+    totalAttempts: Array.isArray(scoreRows) ? scoreRows.length : 0
   };
 }
 
 // ----------------------------------------------------------------------------
-// Helper: Calculate composite weighted score & industrial qualification status
-// Industrial benchmark thresholds:
-// - Score >= 80.0 : 'Lolos Unggul' (Grade A - Sangat Siap Kerja)
-// - Score >= 65.0 : 'Lolos Standar' (Grade B - Memenuhi Kualifikasi Minimum)
-// - Score < 65.0  : 'Perlu Latihan' (Grade C - Perlu Latihan Ulang)
+// Helper: Fair role-weighted, speed+accuracy, anti-cherry-picking assessment
+// - Requires >= 4/6 core dimensions before granting Lolos Unggul/Standar
+// - Kraepelin = 50% Panker (target 18/mnt) + 50% Janker
+// - Multiplication = 50% Speed (target 35 soal) + 50% Accuracy
+// - Knock-out: 1 core < 55 caps at Lolos Standar; >= 2 core < 55 => Perlu Latihan
 // ----------------------------------------------------------------------------
-function calculateCompositeScoreAndStatus(scores) {
-  const parts = [];
+const ROLE_DIMENSION_WEIGHTS = {
+  operator: { kraepelin: 0.26, qc: 0.22, multiplication: 0.16, math: 0.14, psychotest: 0.12, mechanical: 0.10 },
+  qc: { qc: 0.30, kraepelin: 0.24, psychotest: 0.16, math: 0.12, multiplication: 0.10, mechanical: 0.08 },
+  maintenance: { mechanical: 0.30, math: 0.20, kraepelin: 0.16, psychotest: 0.14, qc: 0.10, multiplication: 0.10 },
+  logistics: { qc: 0.24, math: 0.22, multiplication: 0.18, kraepelin: 0.16, psychotest: 0.12, mechanical: 0.08 }
+};
 
+function calculateCompositeScoreAndStatus(scores, targetRole = 'operator') {
+  const weights = ROLE_DIMENSION_WEIGHTS[targetRole] || ROLE_DIMENSION_WEIGHTS.operator;
+  const parts = [];
+  let coreCompletedCount = 0;
+  let failedCoreCount = 0;
+
+  // 1. Kraepelin (50% speed Panker + 50% accuracy Janker)
+  let kScore = null;
   if (scores.kraepelinScore?.janker !== undefined && scores.kraepelinScore?.janker !== null) {
-    parts.push({ score: Number(scores.kraepelinScore.janker), weight: 0.20 });
+    const janker = Math.max(0, Math.min(100, Number(scores.kraepelinScore.janker)));
+    const panker = scores.kraepelinScore?.panker !== undefined && scores.kraepelinScore?.panker !== null ? Number(scores.kraepelinScore.panker) : null;
+    kScore = panker !== null && panker > 0
+      ? Math.round((Math.min(100, (panker / 18) * 100) * 0.5 + janker * 0.5) * 10) / 10
+      : Math.round(janker * 10) / 10;
+    coreCompletedCount++;
+    parts.push({ score: kScore, weight: weights.kraepelin });
+    if (kScore < 55) failedCoreCount++;
   }
+  // 2. QC
   if (scores.qcAccuracy !== undefined && scores.qcAccuracy !== null) {
-    parts.push({ score: Number(scores.qcAccuracy), weight: 0.20 });
+    const v = Math.max(0, Math.min(100, Number(scores.qcAccuracy)));
+    coreCompletedCount++;
+    parts.push({ score: v, weight: weights.qc });
+    if (v < 55) failedCoreCount++;
   }
+  // 3. Math
   if (scores.mathScore !== undefined && scores.mathScore !== null) {
-    parts.push({ score: Number(scores.mathScore), weight: 0.15 });
+    const v = Math.max(0, Math.min(100, Number(scores.mathScore)));
+    coreCompletedCount++;
+    parts.push({ score: v, weight: weights.math });
+    if (v < 55) failedCoreCount++;
   }
+  // 4. Multiplication (50% speed + 50% accuracy)
   if (scores.multiplicationScore?.accuracy !== undefined && scores.multiplicationScore?.accuracy !== null) {
-    parts.push({ score: Number(scores.multiplicationScore.accuracy), weight: 0.15 });
+    const acc = Math.max(0, Math.min(100, Number(scores.multiplicationScore.accuracy)));
+    const completed = scores.multiplicationScore?.completed !== undefined && scores.multiplicationScore?.completed !== null
+      ? Number(scores.multiplicationScore.completed)
+      : null;
+    const mScore = completed !== null && completed >= 0
+      ? Math.round((Math.min(100, (completed / 35) * 100) * 0.5 + acc * 0.5) * 10) / 10
+      : Math.round(acc * 10) / 10;
+    coreCompletedCount++;
+    parts.push({ score: mScore, weight: weights.multiplication });
+    if (mScore < 55) failedCoreCount++;
   }
+  // 5. Psychotest
   if (scores.psychotestScore !== undefined && scores.psychotestScore !== null) {
-    parts.push({ score: Number(scores.psychotestScore), weight: 0.15 });
+    const v = Math.max(0, Math.min(100, Number(scores.psychotestScore)));
+    coreCompletedCount++;
+    parts.push({ score: v, weight: weights.psychotest });
+    if (v < 55) failedCoreCount++;
   }
+  // 6. Mechanical
   if (scores.mechanicalScore !== undefined && scores.mechanicalScore !== null) {
-    parts.push({ score: Number(scores.mechanicalScore), weight: 0.15 });
+    const v = Math.max(0, Math.min(100, Number(scores.mechanicalScore)));
+    coreCompletedCount++;
+    parts.push({ score: v, weight: weights.mechanical });
+    if (v < 55) failedCoreCount++;
   }
+  // Optional AI Interview (+0.15)
   if (scores.interviewScore !== undefined && scores.interviewScore !== null) {
-    parts.push({ score: Number(scores.interviewScore), weight: 0.15 });
+    parts.push({ score: Math.max(0, Math.min(100, Number(scores.interviewScore))), weight: 0.15 });
   }
 
   if (parts.length === 0) {
-    return { compositeScore: 0, overallStatus: 'Perlu Latihan' };
+    return { compositeScore: 0, overallStatus: 'Perlu Latihan', coreCompletedCount: 0, failedCoreCount: 0 };
   }
 
   const totalWeight = parts.reduce((acc, p) => acc + p.weight, 0);
@@ -1434,15 +1480,20 @@ function calculateCompositeScoreAndStatus(scores) {
   const composite = Math.round((weightedSum / totalWeight) * 10) / 10;
 
   let overallStatus = 'Perlu Latihan';
-  if (composite >= 80) {
-    overallStatus = 'Lolos Unggul';
-  } else if (composite >= 65) {
-    overallStatus = 'Lolos Standar';
-  } else {
-    overallStatus = 'Perlu Latihan';
+  if (coreCompletedCount >= 4 && composite > 0) {
+    if (composite >= 80) {
+      overallStatus = 'Lolos Unggul';
+    } else if (composite >= 65) {
+      overallStatus = 'Lolos Standar';
+    }
+    if (failedCoreCount >= 2) {
+      overallStatus = 'Perlu Latihan';
+    } else if (failedCoreCount === 1 && overallStatus === 'Lolos Unggul') {
+      overallStatus = 'Lolos Standar';
+    }
   }
 
-  return { compositeScore: composite, overallStatus };
+  return { compositeScore: composite, overallStatus, coreCompletedCount, failedCoreCount };
 }
 
 // ----------------------------------------------------------------------------
@@ -1520,8 +1571,8 @@ app.post('/api/login', loginLimiter, async (req, res) => {
 
 
     const scores = extractUserScores(scoreRows);
-    const compStats = calculateCompositeScoreAndStatus(scores);
-    const resolvedStatus = scores.completed6Count > 0 ? compStats.overallStatus : (user.overall_status === 'Lolos Unggul' && scores.completed6Count === 0 ? 'Perlu Latihan' : (user.overall_status || 'Perlu Latihan'));
+    const compStats = calculateCompositeScoreAndStatus(scores, user.target_role);
+    const resolvedStatus = scores.completed6Count >= 4 ? compStats.overallStatus : 'Perlu Latihan';
 
     const testHistory = scoreRows.map(sr => {
       let details = sr.score_details;
@@ -1610,8 +1661,8 @@ const handleGetCandidates = async (req, res) => {
     const formattedUsers = users.map(u => {
       const userScores = allScores.filter(s => s.user_id === u.id);
       const scores = extractUserScores(userScores);
-      const compStats = calculateCompositeScoreAndStatus(scores);
-      const resolvedStatus = scores.completed6Count > 0 ? compStats.overallStatus : (u.overall_status === 'Lolos Unggul' && scores.completed6Count === 0 ? 'Perlu Latihan' : (u.overall_status || 'Perlu Latihan'));
+      const compStats = calculateCompositeScoreAndStatus(scores, u.target_role);
+      const resolvedStatus = scores.completed6Count >= 4 ? compStats.overallStatus : 'Perlu Latihan';
 
       return {
         id: u.id,
@@ -1706,8 +1757,8 @@ const handleCandidateReport = async (req, res) => {
     }
 
     const scores = extractUserScores(uniqueCandidateScoreRows);
-    const compStats = calculateCompositeScoreAndStatus(scores);
-    const resolvedStatus = scores.completed6Count > 0 ? compStats.overallStatus : (u.overall_status === 'Lolos Unggul' && scores.completed6Count === 0 ? 'Perlu Latihan' : (u.overall_status || 'Perlu Latihan'));
+    const compStats = calculateCompositeScoreAndStatus(scores, u.target_role);
+    const resolvedStatus = scores.completed6Count >= 4 ? compStats.overallStatus : 'Perlu Latihan';
 
     const formattedHistory = uniqueCandidateScoreRows.map(sr => {
       let details = sr.score_details;
@@ -2113,8 +2164,8 @@ app.get('/api/user/profile/:userId', async (req, res) => {
     }
 
     const scores = extractUserScores(uniqueScoreRows);
-    const compStats = calculateCompositeScoreAndStatus(scores);
-    const resolvedStatus = scores.completed6Count > 0 ? compStats.overallStatus : (u.overall_status === 'Lolos Unggul' && scores.completed6Count === 0 ? 'Perlu Latihan' : (u.overall_status || 'Perlu Latihan'));
+    const compStats = calculateCompositeScoreAndStatus(scores, u.target_role);
+    const resolvedStatus = scores.completed6Count >= 4 ? compStats.overallStatus : 'Perlu Latihan';
 
     const testHistory = uniqueScoreRows.map(sr => {
       let details = sr.score_details;
@@ -3708,12 +3759,13 @@ app.post('/api/user/record-test', async (req, res) => {
     // Calculate accurate dynamic status from actual test scores
     let updatedStatus = 'Perlu Latihan';
     try {
+      const [roleRows] = await pool.query('SELECT target_role FROM users WHERE id = ? LIMIT 1', [userId]);
       const [userScoreRows] = await pool.query(
         'SELECT test_type, score_details FROM test_scores WHERE user_id = ? ORDER BY id DESC',
         [userId]
       );
       const userScores = extractUserScores(userScoreRows);
-      const compStats = calculateCompositeScoreAndStatus(userScores);
+      const compStats = calculateCompositeScoreAndStatus(userScores, roleRows[0]?.target_role || 'operator');
       updatedStatus = compStats.overallStatus;
     } catch (calcErr) {
       if (stats?.overallStatus) updatedStatus = stats.overallStatus;

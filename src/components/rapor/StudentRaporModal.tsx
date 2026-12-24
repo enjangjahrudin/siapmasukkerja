@@ -22,8 +22,9 @@ import { RegisteredUser } from '../../utils/auth-storage';
 import { API_BASE_URL } from '../../config/api';
 import { 
   downloadIndividualStudentReportPdf,
-  calculateCompositeScore,
-  calculateOverallStatus,
+  evaluateCandidateReport,
+  ROLE_PLACEMENT_LABELS,
+  DimensionEval,
   SchoolSignerInfo 
 } from '../../utils/pdf-report-generator';
 
@@ -94,20 +95,16 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
   if (!isOpen || !student) return null;
 
   const current = realtimeData || student;
-  const hasCompletedTests = Boolean(
-    (current.completedTestsCount && current.completedTestsCount > 0) ||
-    (current.testHistory && current.testHistory.length > 0) ||
-    current.kraepelinScore ||
-    (current.qcAccuracy !== undefined && current.qcAccuracy !== null) ||
-    (current.mathScore !== undefined && current.mathScore !== null) ||
-    (current.interviewScore !== undefined && current.interviewScore !== null) ||
-    (current.psychotestScore !== undefined && current.psychotestScore !== null)
-  );
-  const completedCount = current.completedTestsCount || current.testHistory?.length || 0;
-  const compositeScore = calculateCompositeScore(current);
-  const calculatedStatus = calculateOverallStatus(current);
-  const isLolosUnggul = calculatedStatus === 'Lolos Unggul';
-  const isLolosStandar = calculatedStatus === 'Lolos Standar';
+  const evalReport = evaluateCandidateReport(current);
+  const hasAnyTest = evalReport.coreCompletedCount > 0 || evalReport.hasInterview;
+  const hasCompletedTests = evalReport.isCompleteEnough;
+  const compositeScore = evalReport.compositeScore;
+  const calculatedStatus = evalReport.overallStatus;
+  const isLolosUnggul = hasCompletedTests && calculatedStatus === 'Lolos Unggul';
+  const isLolosStandar = hasCompletedTests && calculatedStatus === 'Lolos Standar';
+  const placementLabel = ROLE_PLACEMENT_LABELS[(current.targetRole && ROLE_PLACEMENT_LABELS[current.targetRole]) ? current.targetRole : 'operator'];
+  const tierTextCls = (tier: DimensionEval['tier']) =>
+    tier === 'pass_high' ? 'text-emerald-400' : tier === 'pass' ? 'text-sky-400' : tier === 'fail' ? 'text-amber-400' : 'text-slate-500';
 
   // Handle PDF Download
   const handleDownloadPdf = async () => {
@@ -156,9 +153,9 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-500">
-                  Rapor Kesiapan Kerja • Terverifikasi
+                <span className={`w-2 h-2 rounded-full shrink-0 ${evalReport.isCompleteEnough ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                <span className={`text-[10px] font-black uppercase tracking-wider ${evalReport.isCompleteEnough ? 'text-emerald-500' : 'text-amber-500'}`}>
+                  {evalReport.isCompleteEnough ? 'Rapor Kesiapan Kerja • Terverifikasi' : `Rapor Sementara • ${evalReport.coreCompletedCount}/6 Dimensi`}
                 </span>
                 {isLoading && (
                   <span className="flex items-center gap-1 text-[10px] text-sky-400 font-bold ml-1">
@@ -210,31 +207,60 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
                 <span className="text-[10px] text-slate-400 font-bold">Target:</span>
                 <strong className="text-amber-500 truncate max-w-[150px] sm:max-w-xs">{current.targetCompany || 'Toyota / Astra / Epson'}</strong>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 flex-wrap">
                 <span>Fisik: <strong className={isDark ? 'text-slate-200' : 'text-slate-700'}>{current.height ? `${current.height}cm` : '-'} / {current.weight ? `${current.weight}kg` : '-'}</strong></span>
                 <span>•</span>
-                <span>Tes: <strong className={completedCount > 0 ? "text-emerald-500" : "text-slate-400"}>{completedCount} Modul</strong></span>
+                <span>Dimensi: <strong className={evalReport.coreCompletedCount >= 4 ? "text-emerald-500" : "text-amber-500"}>{evalReport.coreCompletedCount}/6 Utama</strong></span>
+                {evalReport.hasInterview && (
+                  <>
+                    <span>•</span>
+                    <span className="text-emerald-500 font-bold">+ AI Interview</span>
+                  </>
+                )}
+              </div>
+              <div className="text-[10px] text-slate-400 font-semibold">
+                Total percobaan tercatat: <strong className={isDark ? 'text-slate-200' : 'text-slate-700'}>{evalReport.totalAttempts}x</strong> • Bobot dinamis posisi
               </div>
             </div>
 
             <div className="text-right border-l pl-3 border-slate-200 dark:border-slate-800 shrink-0">
               <span className={`inline-block text-[10px] font-black px-2 py-0.5 rounded-md ${
-                !hasCompletedTests
+                !hasAnyTest
                   ? 'bg-slate-500/20 text-slate-400 border border-slate-500/30'
-                  : isLolosUnggul 
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
-                    : isLolosStandar
-                      ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
-                      : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                  : !evalReport.isCompleteEnough
+                    ? 'bg-amber-500/20 text-amber-500 border border-amber-500/30'
+                    : isLolosUnggul 
+                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
+                      : isLolosStandar
+                        ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
+                        : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
               }`}>
-                {hasCompletedTests ? calculatedStatus : 'Belum Ada Tes'}
+                {evalReport.displayStatus}
               </span>
               <div className="text-lg font-black text-sky-400 mt-0.5">
-                {hasCompletedTests ? compositeScore : '-'}{' '}
-                <span className="text-[10px] text-slate-400 font-medium">{hasCompletedTests ? '/ 100' : ''}</span>
+                {hasAnyTest ? compositeScore : '-'}{' '}
+                <span className="text-[10px] text-slate-400 font-medium">{hasAnyTest ? '/ 100' : ''}</span>
               </div>
             </div>
           </div>
+
+          {/* Completeness / Knock-Out Notices */}
+          {!evalReport.isCompleteEnough && (
+            <div className={`p-2.5 rounded-xl border text-[11px] leading-relaxed ${
+              isDark ? 'bg-amber-500/10 border-amber-500/30 text-amber-200' : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}>
+              <strong>Status Belum Final ({evalReport.coreCompletedCount}/6 Dimensi Utama):</strong>{' '}
+              Agar penilaian adil &amp; objektif, status kelulusan resmi (<em>Lolos Unggul / Lolos Standar</em>) baru diterbitkan setelah minimal <strong>4 dari 6 dimensi utama</strong> selesai dikerjakan.
+            </div>
+          )}
+
+          {evalReport.knockOutNote && (
+            <div className={`p-2.5 rounded-xl border text-[11px] leading-relaxed ${
+              isDark ? 'bg-rose-500/10 border-rose-500/30 text-rose-200' : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}>
+              <strong>Batas Gugur (Knock-Out) Aktif:</strong> {evalReport.knockOutNote}
+            </div>
+          )}
 
           {/* 6 Core Competency Score Cards */}
           <div className="space-y-2">
@@ -271,7 +297,8 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
                   </strong>
                 </div>
                 <div className="text-[9px] text-slate-400 pt-0.5 border-t border-slate-800/60 truncate">
-                  Grade: <strong className={current.kraepelinScore?.grade ? "text-emerald-400" : "text-slate-500"}>{current.kraepelinScore?.grade || 'Belum Diuji'}</strong>
+                  Status: <strong className={tierTextCls(evalReport.dimensions.kraepelin.tier)}>{evalReport.dimensions.kraepelin.statusLabel}</strong>
+                  {evalReport.dimensions.kraepelin.normalizedScore !== null && ` (${evalReport.dimensions.kraepelin.normalizedScore})`}
                 </div>
               </div>
 
@@ -291,14 +318,14 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
                   )}
                 </div>
                 <div className="text-[10px] flex justify-between text-slate-300">
-                  <span>Cacat (NG):</span>
-                  <strong className={current.qcAccuracy !== undefined && current.qcAccuracy !== null ? "text-emerald-400" : "text-slate-500"}>
-                    {current.qcAccuracy !== undefined && current.qcAccuracy !== null ? (current.qcAccuracy >= 85 ? 'Presisi Tinggi' : 'Standar') : '-'}
+                  <span>Bobot Posisi:</span>
+                  <strong className={tierTextCls(evalReport.dimensions.qc.tier)}>
+                    {Math.round(evalReport.roleWeights.qc * 100)}%
                   </strong>
                 </div>
                 <div className="text-[9px] text-slate-400 pt-0.5 border-t border-slate-800/60 truncate">
-                  Standar: <strong className={current.qcAccuracy !== undefined && current.qcAccuracy !== null ? "text-slate-200" : "text-slate-500"}>
-                    {current.qcAccuracy !== undefined && current.qcAccuracy !== null ? 'Lolos QC' : 'Belum Diuji'}
+                  Status: <strong className={tierTextCls(evalReport.dimensions.qc.tier)}>
+                    {evalReport.dimensions.qc.statusLabel}
                   </strong>
                 </div>
               </div>
@@ -321,14 +348,14 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
                   )}
                 </div>
                 <div className="text-[10px] flex justify-between text-slate-300">
-                  <span>Akurasi:</span>
-                  <strong className={current.mathScore !== undefined && current.mathScore !== null ? "text-amber-400" : "text-slate-500"}>
-                    {current.mathScore !== undefined && current.mathScore !== null ? (current.mathScore >= 75 ? 'Diatas Rata-rata' : 'Standar') : '-'}
+                  <span>Bobot Posisi:</span>
+                  <strong className={tierTextCls(evalReport.dimensions.math.tier)}>
+                    {Math.round(evalReport.roleWeights.math * 100)}%
                   </strong>
                 </div>
                 <div className="text-[9px] text-slate-400 pt-0.5 border-t border-slate-800/60 truncate">
-                  Status: <strong className={current.mathScore !== undefined && current.mathScore !== null ? "text-slate-200" : "text-slate-500"}>
-                    {current.mathScore !== undefined && current.mathScore !== null ? 'Lolos Standar' : 'Belum Diuji'}
+                  Status: <strong className={tierTextCls(evalReport.dimensions.math.tier)}>
+                    {evalReport.dimensions.math.statusLabel}
                   </strong>
                 </div>
               </div>
@@ -357,9 +384,10 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
                   </strong>
                 </div>
                 <div className="text-[9px] text-slate-400 pt-0.5 border-t border-slate-800/60 truncate">
-                  Kecepatan: <strong className={current.multiplicationScore ? "text-slate-200" : "text-slate-500"}>
-                    {current.multiplicationScore ? ((current.multiplicationScore.completed || 0) >= 30 ? 'Cepat & Tanggap' : 'Standar') : 'Belum Diuji'}
+                  Status: <strong className={tierTextCls(evalReport.dimensions.multiplication.tier)}>
+                    {evalReport.dimensions.multiplication.statusLabel}
                   </strong>
+                  {evalReport.dimensions.multiplication.normalizedScore !== null && ` (${evalReport.dimensions.multiplication.normalizedScore})`}
                 </div>
               </div>
 
@@ -381,14 +409,14 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
                   )}
                 </div>
                 <div className="text-[10px] flex justify-between text-slate-300">
-                  <span>Aturan K3:</span>
-                  <strong className={current.psychotestScore !== undefined && current.psychotestScore !== null ? "text-purple-400" : "text-slate-500"}>
-                    {current.psychotestScore !== undefined && current.psychotestScore !== null ? (current.psychotestScore >= 75 ? 'Disiplin Tinggi' : 'Standar') : '-'}
+                  <span>Bobot Posisi:</span>
+                  <strong className={tierTextCls(evalReport.dimensions.psychotest.tier)}>
+                    {Math.round(evalReport.roleWeights.psychotest * 100)}%
                   </strong>
                 </div>
                 <div className="text-[9px] text-slate-400 pt-0.5 border-t border-slate-800/60 truncate">
-                  Standar: <strong className={current.psychotestScore !== undefined && current.psychotestScore !== null ? "text-slate-200" : "text-slate-500"}>
-                    {current.psychotestScore !== undefined && current.psychotestScore !== null ? 'Sesuai Standar' : 'Belum Diuji'}
+                  Status: <strong className={tierTextCls(evalReport.dimensions.psychotest.tier)}>
+                    {evalReport.dimensions.psychotest.statusLabel}
                   </strong>
                 </div>
               </div>
@@ -411,14 +439,14 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
                   )}
                 </div>
                 <div className="text-[10px] flex justify-between text-slate-300">
-                  <span>Fisika Praktis:</span>
-                  <strong className={current.mechanicalScore !== undefined && current.mechanicalScore !== null ? "text-cyan-400" : "text-slate-500"}>
-                    {current.mechanicalScore !== undefined && current.mechanicalScore !== null ? (current.mechanicalScore >= 70 ? 'Analisis Baik' : 'Standar') : '-'}
+                  <span>Bobot Posisi:</span>
+                  <strong className={tierTextCls(evalReport.dimensions.mechanical.tier)}>
+                    {Math.round(evalReport.roleWeights.mechanical * 100)}%
                   </strong>
                 </div>
                 <div className="text-[9px] text-slate-400 pt-0.5 border-t border-slate-800/60 truncate">
-                  Kualifikasi: <strong className={current.mechanicalScore !== undefined && current.mechanicalScore !== null ? "text-slate-200" : "text-slate-500"}>
-                    {current.mechanicalScore !== undefined && current.mechanicalScore !== null ? 'Siap Operasi' : 'Belum Diuji'}
+                  Status: <strong className={tierTextCls(evalReport.dimensions.mechanical.tier)}>
+                    {evalReport.dimensions.mechanical.statusLabel}
                   </strong>
                 </div>
               </div>
@@ -473,16 +501,20 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
             {hasCompletedTests ? (
               <p className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                 {isLolosUnggul ? (
-                  <>Kandidat mencapai kualifikasi <strong>Lolos Unggul (Grade A)</strong> dengan skor komposit prima ({compositeScore}/100). Sangat direkomendasikan untuk posisi <strong>{current.targetRole === 'qc' ? 'Quality Control (QC Inspector)' : current.targetRole === 'maintenance' ? 'Maintenance Operator & Teknisi Mesin' : 'Operator Line Perakitan / Assembly'}</strong> di {current.targetCompany || 'perusahaan mitra BKK'}.</>
+                  <>Kandidat mencapai kualifikasi <strong>Lolos Unggul (Grade A)</strong> dengan skor komposit berbobot posisi ({compositeScore}/100) dari {evalReport.coreCompletedCount}/6 dimensi utama. Sangat direkomendasikan untuk posisi <strong>{placementLabel}</strong> di {current.targetCompany || 'perusahaan mitra BKK'}.</>
                 ) : isLolosStandar ? (
-                  <>Kandidat memenuhi kualifikasi standar industri <strong>Lolos Standar (Grade B)</strong> dengan skor komposit {compositeScore}/100. Memenuhi kriteria seleksi posisi <strong>{current.targetRole === 'qc' ? 'Quality Control (QC Inspector)' : current.targetRole === 'maintenance' ? 'Maintenance Operator & Teknisi Mesin' : 'Operator Line Perakitan / Assembly'}</strong> di {current.targetCompany || 'perusahaan mitra BKK'}.</>
+                  <>Kandidat memenuhi kualifikasi standar industri <strong>Lolos Standar (Grade B)</strong> dengan skor komposit berbobot posisi ({compositeScore}/100) dari {evalReport.coreCompletedCount}/6 dimensi utama. Memenuhi kriteria seleksi posisi <strong>{placementLabel}</strong> di {current.targetCompany || 'perusahaan mitra BKK'}.</>
                 ) : (
-                  <>Kandidat saat ini berstatus <strong>Perlu Latihan (Grade C)</strong> dengan skor komposit {compositeScore}/100 (di bawah ambang batas minimum industri 65.0). Disarankan memperbanyak latihan modul tes psikometrik/ketelitian sebelum diajukan ke rekrutmen perusahaan.</>
+                  <>Kandidat saat ini berstatus <strong>Perlu Latihan (Grade C)</strong> dengan skor komposit berbobot posisi ({compositeScore}/100). Disarankan memperbanyak latihan modul tes psikometrik/ketelitian yang lemah sebelum diajukan ke rekrutmen perusahaan.</>
                 )}
+              </p>
+            ) : hasAnyTest ? (
+              <p className={`text-[11px] leading-relaxed ${isDark ? 'text-amber-200/90' : 'text-amber-800'}`}>
+                Kandidat baru menyelesaikan <strong>{evalReport.coreCompletedCount} dari 6 dimensi utama</strong> (skor sementara: <strong>{compositeScore}/100</strong>). Selesaikan minimal <strong>4 dari 6 dimensi utama</strong> agar rekomendasi penempatan <strong>{placementLabel}</strong> dan status kelulusan resmi dapat diterbitkan secara adil.
               </p>
             ) : (
               <p className={`text-[11px] leading-relaxed text-slate-400 italic`}>
-                Siswa baru mendaftar dan belum menyelesaikan tes. Silakan kerjakan modul uji (Kraepelin, QC, Matematika, Psikotes, atau AI Interview) pada menu Tes untuk menerbitkan analisis kompetensi dan rekomendasi penempatan kerja industri.
+                Siswa baru mendaftar dan belum menyelesaikan tes. Silakan kerjakan modul uji (Kraepelin, QC, Matematika, Perkalian Kilat, Psikotes, dan Mekanika Bennett) pada menu Tes untuk menerbitkan analisis kompetensi dan rekomendasi penempatan kerja industri.
               </p>
             )}
           </div>
@@ -536,7 +568,7 @@ export const StudentRaporModal: React.FC<StudentRaporModalProps> = ({
             ) : (
               <Download className="w-4 h-4" />
             )}
-            <span>{isDownloading ? 'Menyiapkan PDF...' : '📄 Unduh Rapor Resmi (PDF)'}</span>
+            <span>{isDownloading ? 'Menyiapkan PDF...' : evalReport.isCompleteEnough ? 'Unduh Rapor Resmi (PDF)' : 'Unduh Rapor Sementara (PDF)'}</span>
           </button>
         </div>
 
